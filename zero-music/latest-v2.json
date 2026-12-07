@@ -1,9 +1,9 @@
 {
-  "version": "5.0.7",
-  "notes": "Fix Listening Stats artist/song artwork, This Week period, centered title, and Genre Split",
+  "version": "5.0.8",
+  "notes": "Bug fixes and stability improvements",
   "apk": "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
-  "size": 18901556,
-  "sha256": "b3d6895cf9eaadb6660a93a5e1d0d7597391fcaee573d901378067baef1fbd06",
+  "size": 18934336,
+  "sha256": "43d4d0e918e8a95afc6cd79c3572743ea54a6d4f79a2e5bbe2e77d97d9e11864",
   "mirrors": [
     "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
     "https://zero.skillissue.gg/zero-music/download/ZeroMusic.apk"

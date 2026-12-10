@@ -1,9 +1,9 @@
 {
-  "version": "5.0.8",
-  "notes": "Bug fixes and stability improvements",
+  "version": "5.0.9",
+  "notes": "- Fixed swapped Previous and Next media controls in the notification card and lock screen\n- Ordered lock-screen media buttons as Previous, Pause/Play, Next, Voice Command, and Like\n- Removed the blank silent background download notification",
   "apk": "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
-  "size": 18934336,
-  "sha256": "43d4d0e918e8a95afc6cd79c3572743ea54a6d4f79a2e5bbe2e77d97d9e11864",
+  "size": 18934321,
+  "sha256": "7c825bf1fed3260b70faf47710137aab3ae5408040a6f4d78ee109a82edf998d",
   "mirrors": [
     "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
     "https://zero.skillissue.gg/zero-music/download/ZeroMusic.apk"

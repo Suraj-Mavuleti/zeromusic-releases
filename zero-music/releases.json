@@ -1,5 +1,10 @@
 [
   {
+    "version": "5.0.9",
+    "date": "2026-12-10T13:28:09Z",
+    "notes": "- Fixed swapped Previous and Next media controls in the notification card and lock screen\n- Ordered lock-screen media buttons as Previous, Pause/Play, Next, Voice Command, and Like\n- Removed the blank silent background download notification"
+  },
+  {
     "version": "5.0.8",
     "date": "2026-12-07T19:14:00Z",
     "notes": "Bug fixes and stability improvements"

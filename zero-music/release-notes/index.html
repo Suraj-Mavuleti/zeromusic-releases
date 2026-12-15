@@ -11,11 +11,11 @@
   <meta property="og:url" content="https://zero.skillissue.gg/zero-music/release-notes">
   <meta property="og:image" content="https://zero.skillissue.gg/assets/logo.png">
   <link rel="canonical" href="https://zero.skillissue.gg/zero-music/release-notes" />
-  <link rel="icon" type="image/svg+xml" href="../icon.svg">
+  <link rel="icon" type="image/svg+xml" href="/zero-music/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <!-- The main site's design system (served from the same origin) -->
   <link rel="stylesheet" href="/styles/main.css?v=34" />
-  <link rel="stylesheet" href="../zm.css?v=7" />
+  <link rel="stylesheet" href="/zero-music/zm.css?v=8" />
   <script src="https://unpkg.com/lenis@1.0.42/dist/lenis.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
@@ -26,12 +26,12 @@
   <canvas id="matrixCanvas"></canvas>
   <div class="zm-container">
     <div class="nav-top gs-reveal">
-      <a href="../" class="brand magnetic">devzero<span>/zero-music/release-notes</span></a>
+      <a href="/zero-music" class="brand magnetic">devzero<span>/zero-music/release-notes</span></a>
       <div class="nav-links">
-        <a class="get-app android-only magnetic" href="../download/ZeroMusic.apk" download="Zero-Music.apk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download for Android</a>
-        <a href="./" class="magnetic hide-sm">release notes</a>
-        <a href="../privacy/" class="magnetic hide-sm">privacy</a>
-        <a href="../terms/" class="magnetic hide-sm">terms</a>
+        <a class="get-app android-only magnetic" href="/zero-music/download/ZeroMusic.apk" download="Zero-Music.apk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download for Android</a>
+        <a href="/zero-music/release-notes" class="magnetic hide-sm">release notes</a>
+        <a href="/zero-music/privacy" class="magnetic hide-sm">privacy</a>
+        <a href="/zero-music/terms" class="magnetic hide-sm">terms</a>
         <a href="/wiki" class="back-btn magnetic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg> Return to Core</a>
       </div>
     </div>
@@ -40,7 +40,7 @@
     <div class="gs-reveal" id="releases"><p>Loading release notes…</p></div>
     <footer class="zm-footer gs-reveal">
       <span>© 2026 devzero // ZeroMusic</span>
-      <span><a href="../">home</a><a href="./">release notes</a><a href="../privacy/">privacy</a><a href="../terms/">terms</a><a href="mailto:surajmavuleti@gmail.com">contact</a></span>
+      <span><a href="/zero-music">home</a><a href="/zero-music/release-notes">release notes</a><a href="/zero-music/privacy">privacy</a><a href="/zero-music/terms">terms</a><a href="mailto:surajmavuleti@gmail.com">contact</a></span>
     </footer>
   </div>
   <script src="/scripts/main.js?v=35"></script>
@@ -67,7 +67,7 @@
         return out;
       }
       const box = document.getElementById("releases");
-      fetch("../releases.json", { cache: "no-store" }).then(r => r.json()).then(releases => {
+      fetch("/zero-music/releases.json", { cache: "no-store" }).then(r => r.json()).then(releases => {
         box.innerHTML = releases.map((release, i) => {
           const date = new Date(release.date).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
           return '<section class="release"><h2>Version ' + esc(release.version) + (i === 0 ? ' <span class="badge">Latest</span>' : "") +

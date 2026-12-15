@@ -1437,7 +1437,7 @@
 
     if (trackTitle) trackTitle.textContent = info.title || track.title;
     if (trackArtist) trackArtist.textContent = info.artist || track.artist;
-    if (largeArt) largeArt.src = sanitizeImageSrc(track.thumbnail, './icon.svg');
+    if (largeArt) largeArt.src = sanitizeImageSrc(track.thumbnail, '/zero-music/icon.svg');
 
     if (!container) return;
     container.innerHTML = '<div class="lyrics-status"><span class="zm-spinner"></span> Searching time-synced lyrics...</div>';
@@ -2180,7 +2180,7 @@
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
       const safeId = escapeHtml(track.id);
-      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
+      const safeThumb = sanitizeImageUrl(track.thumbnail, '/zero-music/icon.svg');
       return `
         <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}" data-rank="#${escapeHtml(rank)}">
           <span class="row-index ${rankClass}">${isCurrent ? `<span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>` : `#${escapeHtml(rank)}`}</span>
@@ -2354,7 +2354,7 @@
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
       const safeId = escapeHtml(track.id);
-      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
+      const safeThumb = sanitizeImageUrl(track.thumbnail, '/zero-music/icon.svg');
       return `
       <div class="track-card ${isCurrent ? 'now-playing-card' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}">
         <div class="card-art-box">
@@ -2440,7 +2440,7 @@
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
       const safeId = escapeHtml(track.id);
-      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
+      const safeThumb = sanitizeImageUrl(track.thumbnail, '/zero-music/icon.svg');
       return `
       <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}" data-rank="${idx + 1}">
         <span class="row-index">${isCurrent ? `<span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>` : (idx + 1)}</span>
@@ -2540,7 +2540,7 @@
         out += `
           <div class="queue-item-card current-playing" data-index="${state.queueIndex}">
             <span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>
-            <img class="queue-art-thumb" src="${sanitizeImageUrl(cur.thumbnail, './icon.svg')}" alt="${escapeHtml(cur.title)}" data-track-id="${escapeHtml(cur.id)}" />
+            <img class="queue-art-thumb" src="${sanitizeImageUrl(cur.thumbnail, '/zero-music/icon.svg')}" alt="${escapeHtml(cur.title)}" data-track-id="${escapeHtml(cur.id)}" />
             <div class="queue-info-text">
               <div class="queue-song-name">${escapeHtml(cur.title)}</div>
               <div class="queue-song-artist">${escapeHtml(cur.artist)}</div>
@@ -2558,7 +2558,7 @@
         out += upcomingItems.map(({ track, i }) => `
           <div class="queue-item-card" data-index="${i}">
             ${allowDrag ? `<span class="queue-drag-handle" title="Drag to reorder">⠿</span>` : ''}
-            <img class="queue-art-thumb" src="${sanitizeImageUrl(track.thumbnail, './icon.svg')}" alt="${escapeHtml(track.title)}" data-track-id="${escapeHtml(track.id)}" />
+            <img class="queue-art-thumb" src="${sanitizeImageUrl(track.thumbnail, '/zero-music/icon.svg')}" alt="${escapeHtml(track.title)}" data-track-id="${escapeHtml(track.id)}" />
             <div class="queue-info-text">
               <div class="queue-song-name">${escapeHtml(track.title)}</div>
               <div class="queue-song-artist">${escapeHtml(track.artist)}</div>
@@ -2793,7 +2793,7 @@
             <div class="billboard-ambient-bg" style="background-image: ${safeTopBg}; opacity: 0.35;"></div>
             <div style="position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px;">
               <span class="editorial-eyebrow" style="margin: 0;">TOP RESULT</span>
-              <img class="top-result-art" src="${sanitizeImageUrl(top.thumbnail, './icon.svg')}" alt="${escapeHtml(top.title)}" data-track-id="${escapeHtml(top.id)}">
+              <img class="top-result-art" src="${sanitizeImageUrl(top.thumbnail, '/zero-music/icon.svg')}" alt="${escapeHtml(top.title)}" data-track-id="${escapeHtml(top.id)}">
               <div>
                 <h3 class="top-result-title">${escapeHtml(top.title)}</h3>
                 <div class="top-result-artist">${escapeHtml(top.artist)}</div>
@@ -4944,7 +4944,7 @@
       if (tiles.some(x => x.type === 'track' && x.track.id === t.id)) continue;
       tiles.push({
         type: 'track', track: t, title: t.title, sub: t.artist,
-        thumbHtml: `<img src="${sanitizeImageUrl(t.thumbnail, './icon.svg')}" alt="${escapeHtml(t.title)}" loading="lazy" data-track-id="${escapeHtml(t.id)}">`,
+        thumbHtml: `<img src="${sanitizeImageUrl(t.thumbnail, '/zero-music/icon.svg')}" alt="${escapeHtml(t.title)}" loading="lazy" data-track-id="${escapeHtml(t.id)}">`,
         tracks: recentSource
       });
     }
@@ -5151,7 +5151,8 @@
     if (!track) return;
     const ytId = getKnownYouTubeId(track);
     const shareId = ytId || track.id;
-    const baseUrl = new URL('./song/', location.href).href.replace(/\/$/, '');
+    const zmBase = location.pathname.startsWith('/zeromusic-releases/zero-music') ? '/zeromusic-releases/zero-music' : '/zero-music';
+    const baseUrl = `${location.origin}${zmBase}/song`;
     const url = `${baseUrl}?v=${encodeURIComponent(shareId)}&title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}&artwork=${encodeURIComponent(sanitizeImageSrc(track.thumbnail, ''))}`;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).then(() => showToast('Share link copied to clipboard!')).catch(() => showToast(url));
@@ -5978,8 +5979,8 @@
   let pipWindow = null;
 
   function syncMiniPlayerUI() {
-    const t = state.currentTrack || { title: 'ZeroMusic', artist: 'Select a track', thumbnail: './icon.svg' };
-    const safeThumb = sanitizeImageSrc(t.thumbnail, './icon.svg');
+    const t = state.currentTrack || { title: 'ZeroMusic', artist: 'Select a track', thumbnail: '/zero-music/icon.svg' };
+    const safeThumb = sanitizeImageSrc(t.thumbnail, '/zero-music/icon.svg');
     // Update fallback mini-player
     const mArt = document.getElementById('mini-art');
     const mTitle = document.getElementById('mini-title');
@@ -6047,7 +6048,7 @@
         </style>`;
         pipWindow.document.body.innerHTML = `
           <div class="row">
-            <img id="pip-art" src="${escapeHtml(new URL('./icon.svg', location.href).href)}" alt="">
+            <img id="pip-art" src="${escapeHtml(new URL('/zero-music/icon.svg', location.href).href)}" alt="">
             <div class="meta">
               <div id="pip-title">ZeroMusic</div>
               <div id="pip-artist">Ready</div>
@@ -6143,7 +6144,7 @@
         tracksBox.innerHTML = stats.topTracks.map((item, i) => `
           <div class="stats-rank-row clickable" data-stat-track-idx="${i}">
             <span class="stats-rank-num">#${i + 1}</span>
-            <img class="stats-rank-thumb" src="${sanitizeImageUrl(item.track.thumbnail, './icon.svg')}" alt="" loading="lazy">
+            <img class="stats-rank-thumb" src="${sanitizeImageUrl(item.track.thumbnail, '/zero-music/icon.svg')}" alt="" loading="lazy">
             <div class="stats-rank-body">
               <div class="stats-rank-top">
                 <span class="stats-rank-name">${escapeHtml(item.track.title)}</span>
@@ -6324,7 +6325,7 @@
         title: rawTitle || 'Shared Track',
         artist: rawArtist || 'ZeroMusic',
         duration: '3:30',
-        thumbnail: safeArtwork || (isSpotifyTrackId(vid) ? './icon.png' : `${_EP.YTIMG}${encodeURIComponent(vid)}/hqdefault.jpg`)
+        thumbnail: safeArtwork || (isSpotifyTrackId(vid) ? '/zero-music/icon.png' : `${_EP.YTIMG}${encodeURIComponent(vid)}/hqdefault.jpg`)
       };
 
       // Hydrate missing Spotify metadata via public Spotify oEmbed

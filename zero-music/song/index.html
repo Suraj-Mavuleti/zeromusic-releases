@@ -20,8 +20,8 @@
   <meta name="twitter:description" content="Listen on ZeroMusic — Ad-free high fidelity audio" />
   <meta name="twitter:image" content="https://zero.skillissue.gg/zero-music/icon.png" />
 
-  <link rel="icon" type="image/svg+xml" href="../icon.svg" />
-  <link rel="apple-touch-icon" href="../icon.png" />
+  <link rel="icon" type="image/svg+xml" href="/zero-music/icon.svg" />
+  <link rel="apple-touch-icon" href="/zero-music/icon.png" />
   <link rel="canonical" href="https://zero.skillissue.gg/zero-music/song" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -574,19 +574,19 @@
 
   <div class="container">
     <header class="nav">
-      <a href="../" class="brand">
-        <img src="../icon.png" alt="ZeroMusic" />
+      <a href="/zero-music" class="brand">
+        <img src="/zero-music/icon.png" alt="ZeroMusic" />
         <span class="brand-name">ZeroMusic</span>
         <span class="brand-pill">Shared</span>
       </a>
-      <a href="../download/ZeroMusic.apk" class="nav-get" download="ZeroMusic.apk">
+      <a href="/zero-music/download/ZeroMusic.apk" class="nav-get" download="ZeroMusic.apk">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Get App</span>
       </a>
     </header>
 
     <div class="cover-card" id="coverCard">
-      <img src="../icon.png" alt="Song Cover Art" id="trackImg" />
+      <img src="/zero-music/icon.png" alt="Song Cover Art" id="trackImg" />
     </div>
 
     <div class="track-info">
@@ -637,7 +637,7 @@
         <span>Open in ZeroMusic App</span>
       </a>
 
-      <a class="btn-secondary" id="btnOpenWebPlayer" href="../">
+      <a class="btn-secondary" id="btnOpenWebPlayer" href="/zero-music">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>Open in Desktop Web Player</span>
       </a>
@@ -656,7 +656,7 @@
     <div class="promo-card">
       <h4>Get ZeroMusic for Android</h4>
       <p>Stream YouTube Music ad-free, download songs for offline listening, and enjoy lock-screen lyrics and Android Auto.</p>
-      <a class="btn-secondary apk-dl-link" href="../download/ZeroMusic.apk" download="ZeroMusic.apk" style="display: inline-flex; width: auto; padding: 10px 20px; font-size: 13px;">
+      <a class="btn-secondary apk-dl-link" href="/zero-music/download/ZeroMusic.apk" download="ZeroMusic.apk" style="display: inline-flex; width: auto; padding: 10px 20px; font-size: 13px;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span id="apkDownloadLabel">Download Free APK</span>
       </a>
@@ -664,13 +664,13 @@
 
     <footer style="margin-top: 32px; text-align: center;">
       <div class="footer-links">
-        <a href="../">ZeroMusic Home</a>
+        <a href="/zero-music">ZeroMusic Home</a>
         <span>&bull;</span>
-        <a href="../release-notes/">Release Notes</a>
+        <a href="/zero-music/release-notes">Release Notes</a>
         <span>&bull;</span>
-        <a href="../privacy/">Privacy</a>
+        <a href="/zero-music/privacy">Privacy</a>
         <span>&bull;</span>
-        <a href="../terms/">Terms</a>
+        <a href="/zero-music/terms">Terms</a>
       </div>
       <p style="font-size: 11px; color: var(--text-sub); margin-top: 8px;">&copy; 2026 Dev Zero &bull; ZeroMusic</p>
     </footer>
@@ -750,7 +750,7 @@
         btnOpenApp.href = appIntent;
 
         if (btnOpenWebPlayer) {
-          var webRoot = location.pathname.indexOf('/m/') === 0 ? '/zero-music/' : '../';
+          var webRoot = location.pathname.indexOf('/zeromusic-releases/zero-music') === 0 ? '/zeromusic-releases/zero-music/' : '/zero-music';
           var targetTrackId = videoId || (spotifyId ? 'sp:' + spotifyId : '');
           var webUrl = targetTrackId ? (webRoot + '?v=' + encodeURIComponent(targetTrackId)) : webRoot;
           if (targetTrackId) {
@@ -780,14 +780,15 @@
         }
       }
 
-      var manifestUrl = location.pathname.indexOf('/m/') === 0 ? '/zero-music/latest-v2.json' : '../latest-v2.json';
+      var basePrefix = location.pathname.indexOf('/zeromusic-releases/zero-music') === 0 ? '/zeromusic-releases/zero-music' : '/zero-music';
+      var manifestUrl = basePrefix + '/latest-v2.json';
       fetch(manifestUrl, { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(feed) {
           var label = document.getElementById('apkDownloadLabel');
           if (label && feed && feed.version) {
             label.textContent = 'Download Free APK (v' + feed.version + ')';
-            var dlBase = location.pathname.indexOf('/m/') === 0 ? '/zero-music/download/ZeroMusic.apk' : '../download/ZeroMusic.apk';
+            var dlBase = basePrefix + '/download/ZeroMusic.apk';
             document.querySelectorAll('.nav-get, .apk-dl-link').forEach(function(a) {
               a.href = dlBase + '?v=' + encodeURIComponent(feed.version);
             });

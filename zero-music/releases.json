@@ -1,5 +1,10 @@
 [
   {
+    "version": "5.0.10",
+    "date": "2026-12-15T07:13:42Z",
+    "notes": "- **Playback & DSP**: Fixed Crossfade muting the final song, mid-track EQ/Silence-Skip pipeline flushing, Chromecast queue transfer, Android Auto 1-tap folder/playlist play, shuffle autoplay/prefetch, and Android 8-9 offload compatibility\n- **Cloud Sync & Storage**: Fixed Google Drive initial-sync snapshot ordering, collaborative playlist burst sync, Listen Together reconnect backoff, and Room v3 Smart Mix rule persistence\n- **Streaming & Accounts**: Improved YouTube/Spotify stream matching accuracy, prevented transient network errors from blacklisting tracks, and hardened Spotify & YouTube Music account sign-in/switching\n- **UI, Car Mode & Exporters**: Fixed hardware volume unmute after in-app mute, smooth queue drag-and-drop, Car Mode orientation restore & false-positive audio triggers, Light/Paper theme contrast, Recap video encoding, local audio tag editing, and web player share links"
+  },
+  {
     "version": "5.0.9",
     "date": "2026-12-10T13:28:09Z",
     "notes": "- Fixed swapped Previous and Next media controls in the notification card and lock screen\n- Ordered lock-screen media buttons as Previous, Pause/Play, Next, Voice Command, and Like\n- Removed the blank silent background download notification"
@@ -858,5 +863,70 @@
     "version": "1.1",
     "date": "2026-09-30T11:46:15Z",
     "notes": "- **Import from a link, no API needed:** Settings → paste any Spotify or YouTube Music playlist, album or song link. Works with Spotify-made playlists too (up to 100 songs).\n- **Imported playlists** are saved in Library.\n- **In-app updates:** ZeroMusic now tells you when a new version is out and installs it with one tap.\n\nUpdating from 1.0: install this APK once by hand. Future updates install from inside the app."
+  },
+  {
+    "version": "4.8.27",
+    "date": "2026-11-14T14:59:22Z",
+    "notes": "Fix autoplay deadlock, Android Auto empty crash, crossfade drop, and notification chimes"
+  },
+  {
+    "version": "4.8.21",
+    "date": "2026-10-24T11:42:07Z",
+    "notes": "Fix slowed and ultra slowed song matching, community uploads retrieval, and stream healing in liked songs"
+  },
+  {
+    "version": "4.8.0",
+    "date": "2026-10-20T17:19:42Z",
+    "notes": "Fix Spotify playlist track importing, switch Spotify syncing to manual only, and remember deleted playlists"
+  },
+  {
+    "version": "4.7.9",
+    "date": "2026-10-20T16:37:43Z",
+    "notes": "Spotify Wrapped style recap studio with animated video export, customizable card arrangements, and color palettes"
+  },
+  {
+    "version": "4.7.0",
+    "date": "2026-10-17T16:09:32Z",
+    "notes": "Clean studio audio search filtering: remove YouTube covers, karaoke, meme tracks, and bootleg mashups while preserving official slowed and version releases"
+  },
+  {
+    "version": "4.6.9",
+    "date": "2026-10-17T15:57:45Z",
+    "notes": "Fix audio silence and version mismatch for slowed tracks like odonogo"
+  },
+  {
+    "version": "4.6.8",
+    "date": "2026-10-17T12:43:25Z",
+    "notes": "Fix version matching for ultra slowed/sped up tracks, stream mismatch healing in liked songs, and version search ranking"
+  },
+  {
+    "version": "4.6.7",
+    "date": "2026-10-17T11:28:09Z",
+    "notes": "Fix playback matching for slowed, super slowed, fast, and sped up tracks"
+  },
+  {
+    "version": "4.5.1",
+    "date": "2026-10-16T09:18:39Z",
+    "notes": "Release 4.5.1: updater APK validation and prioritize direct releases"
+  },
+  {
+    "version": "4.5.0",
+    "date": "2026-10-16T08:15:47Z",
+    "notes": "Fix song playback click handling and restore instant queueing"
+  },
+  {
+    "version": "4.4.9",
+    "date": "2026-10-16T07:32:27Z",
+    "notes": "Fix song playback clicks on home screen and add swipe-to-queue / swipe-to-play-next gestures."
+  },
+  {
+    "version": "4.1.6",
+    "date": "2026-10-15T05:50:02Z",
+    "notes": "Fix Bluetooth car audio routing delay, song suggestions and radios, YouTube video filtering, artist/title parsing, and lyric note icons"
+  },
+  {
+    "version": "4.1.5",
+    "date": "2026-10-15T05:17:19Z",
+    "notes": "Fix Google sign-in button contrast, enable switching Google accounts across Cloud Sync & YouTube Music, fix Spotify rate limits with embed fallback & incremental import, and silence download progress notifications"
   }
 ]

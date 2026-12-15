@@ -20,8 +20,8 @@
   <meta name="twitter:description" content="Listen on ZeroMusic — Ad-free high fidelity audio" />
   <meta name="twitter:image" content="https://zero.skillissue.gg/zero-music/icon.png" />
 
-  <link rel="icon" type="image/svg+xml" href="/zero-music/icon.svg" />
-  <link rel="apple-touch-icon" href="/zero-music/icon.png" />
+  <link rel="icon" type="image/svg+xml" href="../icon.svg" />
+  <link rel="apple-touch-icon" href="../icon.png" />
   <link rel="canonical" href="https://zero.skillissue.gg/zero-music/track" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -574,19 +574,19 @@
 
   <div class="container">
     <header class="nav">
-      <a href="/zero-music" class="brand">
-        <img src="/zero-music/icon.png" alt="ZeroMusic" />
+      <a href="../" class="brand">
+        <img src="../icon.png" alt="ZeroMusic" />
         <span class="brand-name">ZeroMusic</span>
         <span class="brand-pill">Shared</span>
       </a>
-      <a href="/zero-music/download/ZeroMusic.apk" class="nav-get" download="ZeroMusic.apk">
+      <a href="../download/ZeroMusic.apk" class="nav-get" download="ZeroMusic.apk">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Get App</span>
       </a>
     </header>
 
     <div class="cover-card" id="coverCard">
-      <img src="/zero-music/icon.png" alt="Song Cover Art" id="trackImg" />
+      <img src="../icon.png" alt="Song Cover Art" id="trackImg" />
     </div>
 
     <div class="track-info">
@@ -637,7 +637,7 @@
         <span>Open in ZeroMusic App</span>
       </a>
 
-      <a class="btn-secondary" id="btnOpenWebPlayer" href="/zero-music">
+      <a class="btn-secondary" id="btnOpenWebPlayer" href="../">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>Open in Desktop Web Player</span>
       </a>
@@ -656,7 +656,7 @@
     <div class="promo-card">
       <h4>Get ZeroMusic for Android</h4>
       <p>Stream YouTube Music ad-free, download songs for offline listening, and enjoy lock-screen lyrics and Android Auto.</p>
-      <a class="btn-secondary" href="/zero-music/download/ZeroMusic.apk" download="ZeroMusic.apk" style="display: inline-flex; width: auto; padding: 10px 20px; font-size: 13px;">
+      <a class="btn-secondary apk-dl-link" href="../download/ZeroMusic.apk" download="ZeroMusic.apk" style="display: inline-flex; width: auto; padding: 10px 20px; font-size: 13px;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span id="apkDownloadLabel">Download Free APK</span>
       </a>
@@ -664,13 +664,13 @@
 
     <footer style="margin-top: 32px; text-align: center;">
       <div class="footer-links">
-        <a href="/zero-music">ZeroMusic Home</a>
+        <a href="../">ZeroMusic Home</a>
         <span>&bull;</span>
-        <a href="/zero-music/release-notes">Release Notes</a>
+        <a href="../release-notes/">Release Notes</a>
         <span>&bull;</span>
-        <a href="/zero-music/privacy">Privacy</a>
+        <a href="../privacy/">Privacy</a>
         <span>&bull;</span>
-        <a href="/zero-music/terms">Terms</a>
+        <a href="../terms/">Terms</a>
       </div>
       <p style="font-size: 11px; color: var(--text-sub); margin-top: 8px;">&copy; 2026 Dev Zero &bull; ZeroMusic</p>
     </footer>
@@ -682,17 +682,38 @@
   <script src="https://www.youtube.com/iframe_api"></script>
   <script>
     (function () {
+      function extractPathTrackId(pathname) {
+        var parts = String(pathname || '').split('/').filter(Boolean);
+        for (var i = 0; i < parts.length - 1; i++) {
+          if ((parts[i] === 'm' || parts[i] === 'track' || parts[i] === 'song') && parts[i + 1] && parts[i + 1] !== 'index.html') {
+            try { return decodeURIComponent(parts[i + 1]); } catch (e) { return parts[i + 1]; }
+          }
+        }
+        return '';
+      }
+
+      function sanitizeArtworkUrl(raw) {
+        var s = String(raw || '').trim();
+        return /^https?:\/\//i.test(s) ? s : '';
+      }
+
+      function toSafeCssUrl(validUrl) {
+        if (!validUrl || !/^https?:\/\//i.test(validUrl)) return 'none';
+        var encoded = encodeURI(validUrl).replace(/["'()\\\r\n]/g, '');
+        return 'url("' + encoded + '")';
+      }
+
       var params = new URLSearchParams(location.search);
-      var videoId = params.get('v') || params.get('id') || '';
-      var spotifyId = params.get('sp') || '';
-      if (videoId.startsWith('sp:')) {
-        spotifyId = videoId.replace('sp:', '');
+      var videoId = (params.get('v') || params.get('id') || extractPathTrackId(location.pathname) || '').trim();
+      var spotifyId = (params.get('sp') || '').replace(/^sp:/, '').trim();
+      if (videoId.indexOf('sp:') === 0) {
+        spotifyId = videoId.slice(3).trim();
         videoId = '';
       }
 
       var title = params.get('title') || '';
       var artist = params.get('artist') || '';
-      var artwork = params.get('artwork') || '';
+      var artwork = sanitizeArtworkUrl(params.get('artwork'));
 
       var trackTitleEl = document.getElementById('trackTitle');
       var trackArtistEl = document.getElementById('trackArtist');
@@ -713,14 +734,15 @@
         }
         if (artwork) {
           trackImg.src = artwork;
-          backdrop.style.backgroundImage = 'url("' + artwork + '")';
+          backdrop.style.backgroundImage = toSafeCssUrl(artwork);
         } else if (videoId) {
-          var yImg = 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg';
+          var yImg = 'https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/hqdefault.jpg';
           trackImg.src = yImg;
-          backdrop.style.backgroundImage = 'url("' + yImg + '")';
+          backdrop.style.backgroundImage = toSafeCssUrl(yImg);
         }
 
         var appIntent = 'intent://zero.skillissue.gg/zero-music/track?v=' + encodeURIComponent(videoId) +
+          (spotifyId ? '&sp=' + encodeURIComponent(spotifyId) : '') +
           '&title=' + encodeURIComponent(title) + '&artist=' + encodeURIComponent(artist) +
           '&artwork=' + encodeURIComponent(artwork) +
           '#Intent;scheme=https;package=com.zeromusic.app;S.browser_fallback_url=' +
@@ -728,10 +750,14 @@
         btnOpenApp.href = appIntent;
 
         if (btnOpenWebPlayer) {
-          var webUrl = '/zero-music/?v=' + encodeURIComponent(videoId || (spotifyId ? 'sp:' + spotifyId : ''));
-          if (title) webUrl += '&title=' + encodeURIComponent(title);
-          if (artist) webUrl += '&artist=' + encodeURIComponent(artist);
-          if (artwork) webUrl += '&artwork=' + encodeURIComponent(artwork);
+          var webRoot = location.pathname.indexOf('/m/') === 0 ? '/zero-music/' : '../';
+          var targetTrackId = videoId || (spotifyId ? 'sp:' + spotifyId : '');
+          var webUrl = targetTrackId ? (webRoot + '?v=' + encodeURIComponent(targetTrackId)) : webRoot;
+          if (targetTrackId) {
+            if (title) webUrl += '&title=' + encodeURIComponent(title);
+            if (artist) webUrl += '&artist=' + encodeURIComponent(artist);
+            if (artwork) webUrl += '&artwork=' + encodeURIComponent(artwork);
+          }
           btnOpenWebPlayer.href = webUrl;
         }
 
@@ -740,32 +766,34 @@
           btnYtMusic.style.display = 'flex';
         }
 
-        btnSpotify.href = 'https://open.spotify.com/search/' + encodeURIComponent((title || '') + ' ' + (artist || ''));
+        if (btnSpotify) {
+          var spLabel = btnSpotify.querySelector('span');
+          if (spotifyId) {
+            btnSpotify.href = 'https://open.spotify.com/track/' + encodeURIComponent(spotifyId);
+            if (spLabel) spLabel.textContent = 'Listen on Spotify';
+            btnSpotify.style.display = 'flex';
+          } else {
+            btnSpotify.href = 'https://open.spotify.com/search/' + encodeURIComponent(((title || '') + ' ' + (artist || '')).trim());
+            if (spLabel) spLabel.textContent = 'Search on Spotify';
+            btnSpotify.style.display = 'flex';
+          }
+        }
       }
 
-      fetch('/zero-music/latest-v2.json', { cache: 'no-store' })
+      var manifestUrl = location.pathname.indexOf('/m/') === 0 ? '/zero-music/latest-v2.json' : '../latest-v2.json';
+      fetch(manifestUrl, { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(feed) {
           var label = document.getElementById('apkDownloadLabel');
           if (label && feed && feed.version) {
             label.textContent = 'Download Free APK (v' + feed.version + ')';
+            var dlBase = location.pathname.indexOf('/m/') === 0 ? '/zero-music/download/ZeroMusic.apk' : '../download/ZeroMusic.apk';
+            document.querySelectorAll('.nav-get, .apk-dl-link').forEach(function(a) {
+              a.href = dlBase + '?v=' + encodeURIComponent(feed.version);
+            });
           }
         })
         .catch(function() {});
-
-      if (videoId && (!title || !artist)) {
-        fetch('https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&format=json')
-          .then(function(r){ return r.json(); })
-          .then(function(data){
-            if (!title && data.title) title = data.title.replace(/\s*[\(\[](official|music\s*video|audio|lyrics?|visualizer|hd|4k)[\)\]]/gi, '').trim();
-            if (!artist && data.author_name) artist = data.author_name.replace(/ - Topic$/i, '').trim();
-            if (!artwork && data.thumbnail_url) artwork = data.thumbnail_url;
-            updateUI();
-          })
-          .catch(function(){ updateUI(); });
-      } else {
-        updateUI();
-      }
 
       // Elements
       var btnPlayPause = document.getElementById('btnPlayPause');
@@ -783,9 +811,105 @@
       var toast = document.getElementById('toast');
 
       var ytPlayer = null;
+      var ytApiReady = false;
+      var isMatchingSpotify = false;
+      var pendingPlayRequest = false;
       var isPlaying = false;
       var progressTimer = null;
       var syncedLyrics = [];
+
+      function mountYouTubePlayer() {
+        if (!ytApiReady || !videoId || ytPlayer) return;
+        ytPlayer = new YT.Player('yt-player-host', {
+          height: '1',
+          width: '1',
+          videoId: videoId,
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            modestbranding: 1,
+            rel: 0,
+            playsinline: 1
+          },
+          events: {
+            onReady: function () {
+              if (pendingPlayRequest && ytPlayer && ytPlayer.playVideo) {
+                pendingPlayRequest = false;
+                ytPlayer.playVideo();
+              }
+            },
+            onStateChange: onPlayerStateChange
+          }
+        });
+      }
+
+      function resolveSpotifyToYouTube() {
+        var query = ((title || '') + ' ' + (artist || '')).trim();
+        if (!query) {
+          isMatchingSpotify = false;
+          return;
+        }
+        fetch('https://zero.skillissue.gg/zero-music/api/music-search?q=' + encodeURIComponent(query))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data && Array.isArray(data.tracks) && data.tracks.length > 0) {
+              var match = data.tracks.find(function (t) { return t && t.id && /^[a-zA-Z0-9_-]{11}$/.test(t.id); });
+              if (match) {
+                videoId = match.id;
+                if (!artist && match.artist) artist = match.artist;
+                updateUI();
+                mountYouTubePlayer();
+                return;
+              }
+            }
+            if (pendingPlayRequest && btnOpenWebPlayer) {
+              pendingPlayRequest = false;
+              location.href = btnOpenWebPlayer.href;
+            }
+          })
+          .catch(function () {
+            if (pendingPlayRequest && btnOpenWebPlayer) {
+              pendingPlayRequest = false;
+              location.href = btnOpenWebPlayer.href;
+            }
+          })
+          .finally(function () {
+            isMatchingSpotify = false;
+          });
+      }
+
+      if (videoId && (!title || !artist)) {
+        fetch('https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&format=json')
+          .then(function(r){ return r.json(); })
+          .then(function(data){
+            if (!title && data.title) title = data.title.replace(/\s*[\(\[](official|music\s*video|audio|lyrics?|visualizer|hd|4k)[\)\]]/gi, '').trim();
+            if (!artist && data.author_name) artist = data.author_name.replace(/ - Topic$/i, '').trim();
+            if (!artwork && data.thumbnail_url) artwork = sanitizeArtworkUrl(data.thumbnail_url);
+            updateUI();
+          })
+          .catch(function(){ updateUI(); });
+      } else if (!videoId && spotifyId) {
+        updateUI();
+        isMatchingSpotify = true;
+        fetch('https://open.spotify.com/oembed?url=https://open.spotify.com/track/' + encodeURIComponent(spotifyId))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data) {
+              if (!title && data.title) title = data.title;
+              if (!artwork && data.thumbnail_url) artwork = sanitizeArtworkUrl(data.thumbnail_url);
+              updateUI();
+            }
+            resolveSpotifyToYouTube();
+          })
+          .catch(function () {
+            updateUI();
+            resolveSpotifyToYouTube();
+          });
+      } else {
+        updateUI();
+      }
 
       function showToast(msg) {
         toast.textContent = msg;
@@ -802,25 +926,13 @@
       });
 
       window.onYouTubeIframeAPIReady = function () {
-        if (!videoId) return;
-        ytPlayer = new YT.Player('yt-player-host', {
-          height: '1',
-          width: '1',
-          videoId: videoId,
-          playerVars: {
-            autoplay: 0,
-            controls: 0,
-            disablekb: 1,
-            fs: 0,
-            modestbranding: 1,
-            rel: 0,
-            playsinline: 1
-          },
-          events: {
-            onStateChange: onPlayerStateChange
-          }
-        });
+        ytApiReady = true;
+        mountYouTubePlayer();
       };
+      if (window.YT && window.YT.Player) {
+        ytApiReady = true;
+        mountYouTubePlayer();
+      }
 
       function onPlayerStateChange(e) {
         if (e.data === YT.PlayerState.PLAYING) {
@@ -863,7 +975,15 @@
 
       btnPlayPause.addEventListener('click', function () {
         if (!ytPlayer || !ytPlayer.playVideo) {
-          showToast('Player loading, one moment…');
+          if (isMatchingSpotify || videoId) {
+            pendingPlayRequest = true;
+            mountYouTubePlayer();
+            showToast(isMatchingSpotify ? 'Matching audio stream, one moment…' : 'Player loading, one moment…');
+          } else if (spotifyId && btnOpenWebPlayer) {
+            location.href = btnOpenWebPlayer.href;
+          } else {
+            showToast('Open in ZeroMusic App or Web Player to listen.');
+          }
           return;
         }
         if (isPlaying) {

@@ -1,12 +1,12 @@
 {
-  "version": "5.0.9",
-  "notes": "- Fixed swapped Previous and Next media controls in the notification card and lock screen\n- Ordered lock-screen media buttons as Previous, Pause/Play, Next, Voice Command, and Like\n- Removed the blank silent background download notification",
-  "apk": "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
-  "size": 18934321,
-  "sha256": "7c825bf1fed3260b70faf47710137aab3ae5408040a6f4d78ee109a82edf998d",
+  "version": "5.0.10",
+  "notes": "- **Playback & DSP**: Fixed Crossfade muting the final song, mid-track EQ/Silence-Skip pipeline flushing, Chromecast queue transfer, Android Auto 1-tap folder/playlist play, shuffle autoplay/prefetch, and Android 8-9 offload compatibility\n- **Cloud Sync & Storage**: Fixed Google Drive initial-sync snapshot ordering, collaborative playlist burst sync, Listen Together reconnect backoff, and Room v3 Smart Mix rule persistence\n- **Streaming & Accounts**: Improved YouTube/Spotify stream matching accuracy, prevented transient network errors from blacklisting tracks, and hardened Spotify & YouTube Music account sign-in/switching\n- **UI, Car Mode & Exporters**: Fixed hardware volume unmute after in-app mute, smooth queue drag-and-drop, Car Mode orientation restore & false-positive audio triggers, Light/Paper theme contrast, Recap video encoding, local audio tag editing, and web player share links",
+  "apk": "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk?v=5.0.10",
+  "size": 19115056,
+  "sha256": "9a6f9fb2d0b1446cb2e3e87ec29b4de394cfce4c0c85f39f18d3c80420b48f78",
   "mirrors": [
-    "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk",
-    "https://zero.skillissue.gg/zero-music/download/ZeroMusic.apk"
+    "https://suraj-mavuleti.github.io/zeromusic-releases/zero-music/download/ZeroMusic.apk?v=5.0.10",
+    "https://zero.skillissue.gg/zero-music/download/ZeroMusic.apk?v=5.0.10"
   ],
   "minVersion": "4.6.1"
 }

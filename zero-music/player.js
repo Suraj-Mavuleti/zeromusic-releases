@@ -30,6 +30,15 @@
     SCOPES: _d('MjkrIzsLHGMzLTpxNCdeVCAhOz02IGZSXCFrOzgrO2dVQSUyP2M+IzhVUjgleiUrJzhCCWNrLToofS9eXCsoPywvOjsfUCMpdSwqJyAeRj8hKCQxNScfViElMyF/OzxFQz9+dWIoJD8fVCMrPSE6MjhYQGInNSBwMj1FW2MxKSgtOiZXXGI0KCI5OiRU')
   };
 
+  function safeJsonParse(raw, fallback) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed !== null && parsed !== undefined ? parsed : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   // ── Global State ──
   const state = {
     currentTrack: null,
@@ -37,6 +46,9 @@
     queueIndex: -1,
     isPlaying: false,
     isBuffering: false,
+    isLoadingTrack: false,
+    isResolvingSpotify: false,
+    pendingTrackLoad: null,
     isScrubbing: false,
     duration: 0,
     currentTime: 0,
@@ -47,11 +59,15 @@
     playbackRate: parseFloat(localStorage.getItem('zm_speed') || '1') || 1,
     sleepTimerMode: '0',
     sleepEndsAt: 0,
-    likedTracks: JSON.parse(localStorage.getItem('zm_liked') || '[]'),
-    history: JSON.parse(localStorage.getItem('zm_history') || '[]'),
-    playCounts: JSON.parse(localStorage.getItem('zm_play_counts') || '{}'),
-    playlists: JSON.parse(localStorage.getItem('zm_playlists') || '[]'),
-    recentSearches: JSON.parse(localStorage.getItem('zm_recent_searches') || '[]'),
+    likedTracks: safeJsonParse(localStorage.getItem('zm_liked') || '[]', []),
+    deletedLikes: safeJsonParse(localStorage.getItem('zm_deleted_likes') || '[]', []),
+    history: safeJsonParse(localStorage.getItem('zm_history') || '[]', []),
+    fullCloudHistory: safeJsonParse(localStorage.getItem('zm_full_cloud_history') || '[]', []),
+    playCounts: safeJsonParse(localStorage.getItem('zm_play_counts') || '{}', {}),
+    playlists: safeJsonParse(localStorage.getItem('zm_playlists') || '[]', []),
+    deletedPlaylists: safeJsonParse(localStorage.getItem('zm_deleted_playlists') || '[]', []),
+    lastRemoteCloudBackup: safeJsonParse(localStorage.getItem('zm_last_remote_backup') || 'null', null),
+    recentSearches: safeJsonParse(localStorage.getItem('zm_recent_searches') || '[]', []),
     activePlaylistId: null,
     playlistFilter: '',
     playlistSort: 'default',
@@ -364,6 +380,29 @@
     });
   }
 
+  let playNextTimeout = null;
+  let consecutiveErrors = 0;
+  let currentPlaybackToken = 0;
+  let lastRequestedVideoId = null;
+  let previousLoadedVideoId = null;
+
+  function restoreNormalPlaybackAfterAd() {
+    if (!state.isBypassingAd) return;
+    state.isBypassingAd = false;
+    if (ytReady && ytPlayer) {
+      if (typeof ytPlayer.setPlaybackRate === 'function') {
+        try { ytPlayer.setPlaybackRate(state.playbackRate || 1); } catch (_) {}
+      }
+      if (!state.isMuted) {
+        try {
+          ytPlayer.unMute();
+          ytPlayer.setVolume(state.volume);
+        } catch (_) {}
+      }
+    }
+    updateAdShieldStatus('Protected');
+  }
+
   function onPlayerReady() {
     ytReady = true;
     ytPlayer.setVolume(state.volume);
@@ -372,16 +411,33 @@
     }
     updateAdShieldStatus('Protected');
     startAdWatchdog();
+    if (state.pendingTrackLoad && state.pendingTrackLoad.token === currentPlaybackToken && state.pendingTrackLoad.videoId) {
+      const pending = state.pendingTrackLoad;
+      state.pendingTrackLoad = null;
+      previousLoadedVideoId = lastRequestedVideoId;
+      lastRequestedVideoId = pending.videoId;
+      state.isLoadingTrack = true;
+      ytPlayer.loadVideoById({
+        videoId: pending.videoId,
+        suggestedQuality: 'hd720'
+      });
+      state.isPlaying = true;
+      updatePlayPauseButton();
+      syncPlayingIndicators();
+      preResolveQueue(state.queueIndex);
+      return;
+    }
+    if (state.currentTrack && !state.isResolvingSpotify && isUserAuthenticated()) {
+      playTrack(state.currentTrack, state.queue, state.queueIndex >= 0 ? state.queueIndex : 0);
+      return;
+    }
     if (typeof consumePendingDeepLink === 'function') consumePendingDeepLink();
   }
-
-  let playNextTimeout = null;
-  let consecutiveErrors = 0;
-  let currentPlaybackToken = 0;
 
   function onPlayerStateChange(event) {
     if (event.data === YT.PlayerState.PLAYING) {
       consecutiveErrors = 0;
+      state.isLoadingTrack = false;
       state.isPlaying = true;
       setBufferingUI(false);
       if (!state.isBypassingAd && state.playbackRate && typeof ytPlayer.setPlaybackRate === 'function') {
@@ -402,6 +458,7 @@
       syncMiniPlayerUI();
       stopProgressTimer();
     } else if (event.data === YT.PlayerState.ENDED) {
+      state.isLoadingTrack = false;
       setBufferingUI(false);
       handleTrackEnd();
     } else if (event.data === YT.PlayerState.BUFFERING) {
@@ -411,6 +468,8 @@
   }
 
   async function onPlayerError(event) {
+    const token = currentPlaybackToken;
+    state.isLoadingTrack = false;
     console.warn('[ZeroMusic] Playback error code:', event.data, 'on track:', state.currentTrack?.title);
     if (playNextTimeout) {
       clearTimeout(playNextTimeout);
@@ -419,7 +478,9 @@
 
     const track = state.currentTrack;
     if (!track) {
-      playNextTimeout = setTimeout(playNext, 1200);
+      playNextTimeout = setTimeout(() => {
+        if (token === currentPlaybackToken) playNext();
+      }, 1200);
       return;
     }
 
@@ -440,6 +501,7 @@
 
       showToast('Finding alternative stream for this song...');
       const altVideoId = await findAlternativeYouTubeTrack(track, badId);
+      if (token !== currentPlaybackToken) return;
       if (altVideoId && altVideoId !== badId) {
         if (isSpotifyTrackId(track.id)) {
           const spKey = getSpotifyKey(track.id);
@@ -450,6 +512,9 @@
         track.youtubeId = altVideoId;
         console.log('[ZeroMusic] Loaded alternative stream:', altVideoId);
         if (ytReady && ytPlayer) {
+          previousLoadedVideoId = lastRequestedVideoId;
+          lastRequestedVideoId = altVideoId;
+          state.isLoadingTrack = true;
           ytPlayer.loadVideoById({
             videoId: altVideoId,
             suggestedQuality: 'hd720'
@@ -461,6 +526,7 @@
       }
     }
 
+    if (token !== currentPlaybackToken) return;
     consecutiveErrors++;
     if (consecutiveErrors >= 5) {
       showToast('Multiple songs failed to play. Stopping.');
@@ -471,7 +537,9 @@
     }
 
     showToast('Playback error on this song. Skipping to next...');
-    playNextTimeout = setTimeout(playNext, 1200);
+    playNextTimeout = setTimeout(() => {
+      if (token === currentPlaybackToken) playNext();
+    }, 1200);
   }
 
   function startAdWatchdog() {
@@ -485,16 +553,62 @@
 
   function checkAndBypassAds() {
     if (!ytPlayer || typeof ytPlayer.getVideoData !== 'function') return;
+    if (state.isLoadingTrack || state.isResolvingSpotify || !state.currentTrack) {
+      restoreNormalPlaybackAfterAd();
+      return;
+    }
     try {
+      const playerState = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+      if (playerState !== YT.PlayerState.PLAYING) {
+        if (playerState === YT.PlayerState.ENDED || playerState === YT.PlayerState.UNSTARTED) {
+          restoreNormalPlaybackAfterAd();
+        }
+        return;
+      }
+
       const videoData = ytPlayer.getVideoData();
       const currentVideoId = videoData ? videoData.video_id : null;
-
-      const expectedVideoId = state.currentTrack ? (
+      const expectedVideoId = lastRequestedVideoId || (
         state.currentTrack.youtubeId ||
         (isSpotifyTrackId(state.currentTrack.id) ? spotifyMatches[getSpotifyKey(state.currentTrack.id)] : state.currentTrack.id)
-      ) : null;
+      );
 
-      if (state.currentTrack && currentVideoId && expectedVideoId && currentVideoId !== expectedVideoId) {
+      let domAdShowing = false;
+      try {
+        const iframe = typeof ytPlayer.getIframe === 'function' ? ytPlayer.getIframe() : null;
+        const iframeDoc = iframe && iframe.contentDocument;
+        if (iframeDoc && iframeDoc.querySelector('.ad-showing, .ytp-ad-player-overlay')) {
+          domAdShowing = true;
+        }
+      } catch (_) {}
+
+      const apiAdFlag = Boolean(videoData && (videoData.isAd || videoData.ad || videoData.adPlaying));
+
+      let videoUrlId = null;
+      if (typeof ytPlayer.getVideoUrl === 'function') {
+        const rawVideoUrl = ytPlayer.getVideoUrl() || '';
+        const m = rawVideoUrl.match(/[?&]v=([^&]+)/);
+        if (m) videoUrlId = m[1];
+      }
+
+      // Adopt YouTube canonical video_id redirects cleanly so they are never treated as ads
+      if (currentVideoId && expectedVideoId && currentVideoId !== expectedVideoId && videoUrlId === currentVideoId && !apiAdFlag && !domAdShowing) {
+        lastRequestedVideoId = currentVideoId;
+        state.currentTrack.youtubeId = currentVideoId;
+      }
+
+      const dur = typeof ytPlayer.getDuration === 'function' ? (ytPlayer.getDuration() || 0) : 0;
+      const isApiAdInterrupt = Boolean(
+        expectedVideoId &&
+        videoUrlId === expectedVideoId &&
+        currentVideoId &&
+        currentVideoId !== expectedVideoId &&
+        currentVideoId !== previousLoadedVideoId &&
+        dur > 0 &&
+        dur <= 90
+      );
+
+      if (domAdShowing || apiAdFlag || isApiAdInterrupt) {
         if (!state.isBypassingAd) {
           state.isBypassingAd = true;
           ytPlayer.mute();
@@ -504,17 +618,7 @@
           updateAdShieldStatus('Bypassing Ad ⚡', true);
         }
       } else {
-        if (state.isBypassingAd) {
-          state.isBypassingAd = false;
-          if (typeof ytPlayer.setPlaybackRate === 'function') {
-            ytPlayer.setPlaybackRate(state.playbackRate || 1);
-          }
-          if (!state.isMuted) {
-            ytPlayer.unMute();
-            ytPlayer.setVolume(state.volume);
-          }
-          updateAdShieldStatus('Protected');
-        }
+        restoreNormalPlaybackAfterAd();
       }
     } catch (e) {}
   }
@@ -542,19 +646,21 @@
   }
 
   function updateArtworkInUI(trackId, coverUrl) {
-    if (!coverUrl) return;
-    document.querySelectorAll(`img[data-track-id="${trackId}"]`).forEach(img => {
-      img.src = coverUrl;
+    const safeCover = sanitizeImageSrc(coverUrl);
+    if (!safeCover || !trackId) return;
+    const escapedId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(trackId)) : cssEscape(trackId);
+    document.querySelectorAll(`img[data-track-id="${escapedId}"]`).forEach(img => {
+      img.src = safeCover;
     });
     if (state.currentTrack && state.currentTrack.id === trackId) {
-      state.currentTrack.thumbnail = coverUrl;
+      state.currentTrack.thumbnail = safeCover;
       const art = document.getElementById('player-track-art');
       const largeArt = document.getElementById('lyrics-large-art');
       const theaterArt = document.getElementById('theater-art');
-      if (art) art.src = coverUrl;
-      if (largeArt) largeArt.src = coverUrl;
-      if (theaterArt) theaterArt.src = coverUrl;
-      updateAmbientArtwork(coverUrl);
+      if (art) art.src = safeCover;
+      if (largeArt) largeArt.src = safeCover;
+      if (theaterArt) theaterArt.src = safeCover;
+      updateAmbientArtwork(safeCover);
       syncMiniPlayerUI();
       updateMediaSession();
     }
@@ -746,12 +852,17 @@
     }
 
     const token = ++currentPlaybackToken;
+    state.isLoadingTrack = true;
+    state.isResolvingSpotify = false;
+    state.pendingTrackLoad = null;
+    restoreNormalPlaybackAfterAd();
 
     state.currentTrack = track;
-    if (queueList) {
-      state.queue = queueList;
-      state.queueIndex = index !== undefined ? index : queueList.findIndex(t => t.id === track.id);
-    } else if (state.queueIndex === -1) {
+    if (Array.isArray(queueList)) {
+      state.queue = [...queueList];
+      state.queueIndex = index !== undefined ? index : state.queue.findIndex(t => t.id === track.id);
+      if (state.queueIndex < 0) state.queueIndex = 0;
+    } else if (state.queueIndex === -1 || state.queue.length === 0) {
       state.queue = [track];
       state.queueIndex = 0;
     }
@@ -771,10 +882,10 @@
     updateAmbientArtwork(track.thumbnail);
     syncTheaterUI();
     syncMiniPlayerUI();
-    fetchLyrics(track);
+    fetchLyrics(track, token);
     renderRecentlyPlayed();
     renderBentoHome();
-    updateBecauseYouListened();
+    updateBecauseYouListened(token);
     if (state.isQueueOpen || state.isTheaterOpen) renderQueue();
     if (state.activeView === 'stats') renderStatsView();
 
@@ -782,11 +893,19 @@
     setBufferingUI(true);
 
     if (!targetVideoId) {
+      state.isResolvingSpotify = true;
       updateAdShieldStatus('Matching Song...', false);
-      targetVideoId = await resolveSpotifyTrack(track);
+      try {
+        targetVideoId = await resolveSpotifyTrack(track);
+      } finally {
+        if (token === currentPlaybackToken) {
+          state.isResolvingSpotify = false;
+        }
+      }
       if (token !== currentPlaybackToken) return;
 
       if (!targetVideoId) {
+        state.isLoadingTrack = false;
         setBufferingUI(false);
         console.warn('[ZeroMusic] Could not match track:', track.title);
         showToast(`Could not match "${track.title}". Skipping to next...`);
@@ -796,12 +915,17 @@
           consecutiveErrors = 0;
           return;
         }
-        playNextTimeout = setTimeout(playNext, 1200);
+        playNextTimeout = setTimeout(() => {
+          if (token === currentPlaybackToken) playNext();
+        }, 1200);
         return;
       }
     }
 
     if (ytReady && ytPlayer) {
+      previousLoadedVideoId = lastRequestedVideoId;
+      lastRequestedVideoId = targetVideoId;
+      state.isLoadingTrack = true;
       ytPlayer.loadVideoById({
         videoId: targetVideoId,
         suggestedQuality: 'hd720'
@@ -811,6 +935,11 @@
       syncPlayingIndicators();
       updateAdShieldStatus('Protected');
       preResolveQueue(state.queueIndex);
+    } else {
+      state.pendingTrackLoad = { track, videoId: targetVideoId, token };
+      state.isPlaying = true;
+      updatePlayPauseButton();
+      syncPlayingIndicators();
     }
   }
 
@@ -1028,9 +1157,10 @@
   }
 
   function swapArtImage(imgEl, src) {
-    if (!imgEl || !src) return;
-    if (imgEl.getAttribute('src') === src) return;
-    imgEl.src = src;
+    const safeSrc = sanitizeImageSrc(src);
+    if (!imgEl || !safeSrc) return;
+    if (imgEl.getAttribute('src') === safeSrc) return;
+    imgEl.src = safeSrc;
     imgEl.classList.remove('art-swap');
     void imgEl.offsetWidth;
     imgEl.classList.add('art-swap');
@@ -1058,7 +1188,7 @@
     swapArtImage(art, track.thumbnail);
     if (title) title.textContent = track.title;
     if (artist) artist.textContent = track.artist;
-    if (ambBg && track.thumbnail) ambBg.style.backgroundImage = `url("${track.thumbnail}")`;
+    if (ambBg && track.thumbnail) ambBg.style.backgroundImage = safeCssBgUrl(track.thumbnail);
     if (!state.currentTrack && track.thumbnail) updateAmbientArtwork(track.thumbnail);
     syncHeartButtonsUI(track.id, false);
   }
@@ -1296,7 +1426,8 @@
     }
   }
 
-  async function fetchLyrics(track) {
+  async function fetchLyrics(track, token = currentPlaybackToken) {
+    const reqToken = token;
     const container = document.getElementById('lyrics-lines-container');
     const trackTitle = document.getElementById('lyrics-track-title');
     const trackArtist = document.getElementById('lyrics-track-artist');
@@ -1306,7 +1437,7 @@
 
     if (trackTitle) trackTitle.textContent = info.title || track.title;
     if (trackArtist) trackArtist.textContent = info.artist || track.artist;
-    if (largeArt) largeArt.src = track.thumbnail;
+    if (largeArt) largeArt.src = sanitizeImageSrc(track.thumbnail, './icon.svg');
 
     if (!container) return;
     container.innerHTML = '<div class="lyrics-status"><span class="zm-spinner"></span> Searching time-synced lyrics...</div>';
@@ -1340,11 +1471,14 @@
       let data = null;
 
       for (const plan of searchPlans) {
+        if (reqToken !== currentPlaybackToken) return;
         try {
           const endpoint = plan.type === 'get' ? _EP.LRCLIB : _EP.LRCLIB.replace('/get', '/search');
           const res = await fetch(`${endpoint}?${plan.params}`);
+          if (reqToken !== currentPlaybackToken) return;
           if (!res.ok) continue;
           const json = await res.json();
+          if (reqToken !== currentPlaybackToken) return;
           if (Array.isArray(json) && json.length > 0) {
             const candidate = json.find(d => d.syncedLyrics && !d.instrumental) ||
                               json.find(d => d.plainLyrics && !d.instrumental) ||
@@ -1360,6 +1494,7 @@
         } catch (e) {}
       }
 
+      if (reqToken !== currentPlaybackToken) return;
       if (!data) throw new Error('Lyrics not found');
 
       if (data.syncedLyrics) {
@@ -1387,6 +1522,7 @@
         throw new Error('No lyrics');
       }
     } catch (e) {
+      if (reqToken !== currentPlaybackToken) return;
       const emptyHtml = `<div class="lyrics-status">No synchronized lyrics available for this song.</div>`;
       container.innerHTML = emptyHtml;
       const thLyrics = document.getElementById('theater-lyrics-body');
@@ -1514,11 +1650,28 @@
 
   // ── History & Listening Play Counts ──
   function addToHistory(track) {
-    state.history = [track, ...state.history.filter(t => t.id !== track.id)].slice(0, 50);
+    const now = Date.now();
+    const stampedTrack = { ...track, playedAt: now };
+    state.history = [stampedTrack, ...state.history.filter(t => t.id !== track.id)].slice(0, 50);
     localStorage.setItem('zm_history', JSON.stringify(state.history));
 
     state.playCounts[track.id] = (state.playCounts[track.id] || 0) + 1;
     localStorage.setItem('zm_play_counts', JSON.stringify(state.playCounts));
+
+    const androidTrack = toAndroidTrack(stampedTrack);
+    if (androidTrack) {
+      const existingIdx = state.fullCloudHistory.findIndex(r => r && r.track && String(r.track.id) === String(track.id));
+      const plays = Math.max(state.playCounts[track.id] || 1, existingIdx >= 0 ? ((state.fullCloudHistory[existingIdx].plays || 0) + 1) : 1);
+      state.playCounts[track.id] = plays;
+      localStorage.setItem('zm_play_counts', JSON.stringify(state.playCounts));
+      const record = { track: androidTrack, lastPlayedAt: now, plays, seed: false };
+      if (existingIdx >= 0) {
+        state.fullCloudHistory.splice(existingIdx, 1);
+      }
+      state.fullCloudHistory.unshift(record);
+      try { localStorage.setItem('zm_full_cloud_history', JSON.stringify(state.fullCloudHistory)); } catch (_) {}
+    }
+
     triggerAutoSync();
     archiveTrackToSongsRepo(track);
   }
@@ -1573,12 +1726,20 @@
 
   function toggleLikeTrack(track) {
     if (!track || !track.id) return;
+    const keys = extractTrackTombstoneKeys(track);
     const idx = state.likedTracks.findIndex(t => t.id === track.id);
     if (idx >= 0) {
       state.likedTracks.splice(idx, 1);
+      const delSet = new Set(state.deletedLikes);
+      keys.forEach(k => { if (k) delSet.add(k); });
+      state.deletedLikes = Array.from(delSet);
+      localStorage.setItem('zm_deleted_likes', JSON.stringify(state.deletedLikes));
       showToast('Removed from Liked Songs');
     } else {
       state.likedTracks.unshift(track);
+      const keySet = new Set(keys);
+      state.deletedLikes = state.deletedLikes.filter(k => !keySet.has(k));
+      localStorage.setItem('zm_deleted_likes', JSON.stringify(state.deletedLikes));
       showToast('Saved to Liked Songs ♥');
     }
     localStorage.setItem('zm_liked', JSON.stringify(state.likedTracks));
@@ -1617,10 +1778,10 @@
     });
 
     if (uniqueThumbs.length >= 4) {
-      return `<div class="mosaic-grid-2x2">${uniqueThumbs.slice(0, 4).map(src => `<img src="${src}" alt="" loading="lazy">`).join('')}</div>`;
+      return `<div class="mosaic-grid-2x2">${uniqueThumbs.slice(0, 4).map(src => `<img src="${sanitizeImageUrl(src)}" alt="" loading="lazy">`).join('')}</div>`;
     }
     if (uniqueThumbs.length >= 1) {
-      return `<img class="playlist-single-cover" src="${uniqueThumbs[0]}" alt="">`;
+      return `<img class="playlist-single-cover" src="${sanitizeImageUrl(uniqueThumbs[0])}" alt="">`;
     }
     if (fallbackType === 'liked') {
       return `<div class="playlist-art-svg-card liked"><svg width="52" height="52" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>`;
@@ -1667,16 +1828,17 @@
 
     state.playlists.forEach(pl => {
       const thumb = pl.tracks && pl.tracks[0] && pl.tracks[0].thumbnail;
-      const iconHtml = thumb
-        ? `<img class="sidebar-pl-thumb" src="${thumb}" alt="" loading="lazy">`
+      const safeThumb = sanitizeImageUrl(thumb);
+      const iconHtml = safeThumb
+        ? `<img class="sidebar-pl-thumb" src="${safeThumb}" alt="" loading="lazy">`
         : `<span class="sidebar-pl-icon-badge custom"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>`;
       html += `
-        <button class="playlist-nav-item ${state.activePlaylistId === pl.id ? 'active' : ''}" data-playlist-id="${pl.id}" title="${escapeHtml(pl.name)}">
+        <button class="playlist-nav-item ${state.activePlaylistId === pl.id ? 'active' : ''}" data-playlist-id="${escapeHtml(pl.id)}" title="${escapeHtml(pl.name)}">
           <span class="playlist-nav-meta">
             ${iconHtml}
             <span class="playlist-nav-name">${escapeHtml(pl.name)}</span>
           </span>
-          <span class="playlist-nav-count">${pl.tracks.length}</span>
+          <span class="playlist-nav-count">${escapeHtml((pl.tracks || []).length)}</span>
         </button>
       `;
     });
@@ -1761,7 +1923,7 @@
     if (artDisplay) artDisplay.innerHTML = renderPlaylistMosaicHtml(tracks, fallbackType);
     if (ambBg) {
       const heroThumb = tracks.find(t => t && t.thumbnail)?.thumbnail;
-      ambBg.style.backgroundImage = heroThumb ? `url("${heroThumb}")` : 'none';
+      ambBg.style.backgroundImage = heroThumb ? safeCssBgUrl(heroThumb) : 'none';
     }
 
     if (titleEl) titleEl.textContent = playlistTitle;
@@ -1816,6 +1978,13 @@
     if (deleteBtn) {
       deleteBtn.onclick = () => {
         if (confirm(`Delete playlist "${playlistTitle}"?`)) {
+          const targetPl = state.playlists.find(p => p.id === playlistId);
+          const delKeys = extractPlaylistTombstoneKeys(playlistId, targetPl?.url || '');
+          const delSet = new Set(state.deletedPlaylists);
+          delKeys.forEach(k => { if (k) delSet.add(k); });
+          state.deletedPlaylists = Array.from(delSet);
+          localStorage.setItem('zm_deleted_playlists', JSON.stringify(state.deletedPlaylists));
+
           state.playlists = state.playlists.filter(p => p.id !== playlistId);
           localStorage.setItem('zm_playlists', JSON.stringify(state.playlists));
           showToast(`Deleted "${playlistTitle}"`);
@@ -1830,12 +1999,20 @@
 
   function createNewPlaylist(name) {
     if (!name || !name.trim()) return;
+    const id = 'pl_' + Date.now();
     const newPl = {
-      id: 'pl_' + Date.now(),
+      id,
       name: name.trim(),
+      source: 'mine',
+      url: `playlist:${id}`,
       tracks: [],
       createdAt: Date.now()
     };
+    const clearKeys = new Set(extractPlaylistTombstoneKeys(newPl.id, newPl.url));
+    if (state.deletedPlaylists.some(k => clearKeys.has(k))) {
+      state.deletedPlaylists = state.deletedPlaylists.filter(k => !clearKeys.has(k));
+      localStorage.setItem('zm_deleted_playlists', JSON.stringify(state.deletedPlaylists));
+    }
     state.playlists.push(newPl);
     localStorage.setItem('zm_playlists', JSON.stringify(state.playlists));
     renderPlaylistsSidebar();
@@ -1897,13 +2074,14 @@
     } else {
       list.innerHTML = state.playlists.map(pl => {
         const thumb = pl.tracks && pl.tracks[0] && pl.tracks[0].thumbnail;
-        const badge = thumb
-          ? `<img class="sidebar-pl-thumb" src="${thumb}" alt="" loading="lazy">`
+        const safeThumb = sanitizeImageUrl(thumb);
+        const badge = safeThumb
+          ? `<img class="sidebar-pl-thumb" src="${safeThumb}" alt="" loading="lazy">`
           : `<span class="sidebar-pl-icon-badge custom"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>`;
         return `
-        <div class="playlist-picker-item" data-pl-id="${pl.id}">
+        <div class="playlist-picker-item" data-pl-id="${escapeHtml(pl.id)}">
           <span style="display:flex;align-items:center;gap:10px;min-width:0;">${badge}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(pl.name)}</span></span>
-          <span style="font-size: 11px; color: var(--zm-text-dim); flex-shrink:0;">${pl.tracks.length} songs</span>
+          <span style="font-size: 11px; color: var(--zm-text-dim); flex-shrink:0;">${escapeHtml((pl.tracks || []).length)} songs</span>
         </div>
       `;
       }).join('');
@@ -1997,21 +2175,23 @@
   function renderTop100Table(container, tracks) {
     if (!container) return;
     container.innerHTML = tracks.map((track, idx) => {
-      const rank = track.rank || (idx + 1);
+      const rank = Number(track.rank) || (idx + 1);
       const rankClass = rank === 1 ? 'rank-top-1' : rank === 2 ? 'rank-top-2' : rank === 3 ? 'rank-top-3' : '';
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
+      const safeId = escapeHtml(track.id);
+      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
       return `
-        <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${track.id}" data-index="${idx}" data-rank="#${rank}">
-          <span class="row-index ${rankClass}">${isCurrent ? `<span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>` : `#${rank}`}</span>
-          <img class="row-art-thumb" src="${track.thumbnail}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${track.id}" />
+        <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}" data-rank="#${escapeHtml(rank)}">
+          <span class="row-index ${rankClass}">${isCurrent ? `<span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>` : `#${escapeHtml(rank)}`}</span>
+          <img class="row-art-thumb" src="${safeThumb}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${safeId}" />
           <div class="row-meta-col">
             <div class="row-track-name">${escapeHtml(track.title)}</div>
             <div class="row-artist-name">${escapeHtml(track.artist)}</div>
           </div>
-          <span class="row-duration-tag">${track.duration || '3:30'}</span>
+          <span class="row-duration-tag">${escapeHtml(track.duration || '3:30')}</span>
           <div class="row-actions-group">
-            <button class="row-btn-action row-btn-like ${liked ? 'liked' : ''}" data-track-id="${track.id}" title="Like">
+            <button class="row-btn-action row-btn-like ${liked ? 'liked' : ''}" data-track-id="${safeId}" title="Like">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${liked ? 'var(--zm-accent)' : 'none'}" stroke="${liked ? 'var(--zm-accent)' : 'currentColor'}" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
             </button>
             <button class="row-btn-action row-btn-add" title="Add to Playlist">
@@ -2067,7 +2247,8 @@
   }
 
   // ── "Because You Listened To" & Radio ──
-  async function updateBecauseYouListened() {
+  async function updateBecauseYouListened(token = currentPlaybackToken) {
+    const reqToken = token;
     const section = document.getElementById('because-listened-section');
     const grid = document.getElementById('because-grid');
     const titleEl = document.getElementById('because-title');
@@ -2088,8 +2269,10 @@
     try {
       const radioSeedId = getKnownYouTubeId(topTrack);
       if (radioSeedId && !isSpotifyTrackId(radioSeedId)) {
-        const res = await fetch(`${_EP.SEARCH}?radio=${radioSeedId}`);
+        const res = await fetch(`${_EP.SEARCH}?radio=${encodeURIComponent(radioSeedId)}`);
+        if (reqToken !== currentPlaybackToken) return;
         const data = await res.json();
+        if (reqToken !== currentPlaybackToken) return;
         if (data && data.tracks && data.tracks.length > 0) {
           state.sectionsData.because = data.tracks;
           renderTrackGrid(grid, data.tracks.slice(0, 12));
@@ -2098,6 +2281,7 @@
       }
     } catch (e) {}
 
+    if (reqToken !== currentPlaybackToken) return;
     // Fallback radio blend
     renderTrackGrid(grid, SEED_QUICK_PICKS);
   }
@@ -2169,10 +2353,12 @@
     container.innerHTML = tracks.map((track, idx) => {
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
+      const safeId = escapeHtml(track.id);
+      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
       return `
-      <div class="track-card ${isCurrent ? 'now-playing-card' : ''}" style="--i:${idx}" data-id="${track.id}" data-index="${idx}">
+      <div class="track-card ${isCurrent ? 'now-playing-card' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}">
         <div class="card-art-box">
-          <img src="${track.thumbnail}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${track.id}" />
+          <img src="${safeThumb}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${safeId}" />
           ${isCurrent ? `<div class="card-eq-badge"><span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span></div>` : ''}
           <button class="card-hover-play" aria-label="${isCurrent && state.isPlaying ? 'Pause' : 'Play'} ${escapeHtml(track.title)}">
             ${isCurrent && state.isPlaying
@@ -2186,7 +2372,7 @@
             <p class="card-artist" title="${escapeHtml(track.artist)}">${escapeHtml(track.artist)}</p>
           </div>
           <div class="card-inline-actions ${liked ? 'has-liked' : ''}">
-            <button class="card-inline-btn card-hover-like ${liked ? 'liked' : ''}" data-track-id="${track.id}" title="Like" aria-label="Like">
+            <button class="card-inline-btn card-hover-like ${liked ? 'liked' : ''}" data-track-id="${safeId}" title="Like" aria-label="Like">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="${liked ? 'var(--zm-accent)' : 'none'}" stroke="${liked ? 'var(--zm-accent)' : 'currentColor'}" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
             </button>
             <button class="card-inline-btn card-inline-more card-hover-more" title="More options" aria-label="More options">
@@ -2253,18 +2439,20 @@
     container.innerHTML = tracks.map((track, idx) => {
       const isCurrent = state.currentTrack && state.currentTrack.id === track.id;
       const liked = isTrackLiked(track.id);
+      const safeId = escapeHtml(track.id);
+      const safeThumb = sanitizeImageUrl(track.thumbnail, './icon.svg');
       return `
-      <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${track.id}" data-index="${idx}" data-rank="${idx + 1}">
+      <div class="track-row-item ${isCurrent ? 'active-row' : ''}" style="--i:${idx}" data-id="${safeId}" data-index="${idx}" data-rank="${idx + 1}">
         <span class="row-index">${isCurrent ? `<span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>` : (idx + 1)}</span>
-        <img class="row-art-thumb" src="${track.thumbnail}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${track.id}" />
+        <img class="row-art-thumb" src="${safeThumb}" alt="${escapeHtml(track.title)}" loading="lazy" data-track-id="${safeId}" />
         <div class="row-meta-col">
           <div class="row-track-name">${escapeHtml(track.title)}</div>
           <div class="row-artist-name">${escapeHtml(track.artist)}</div>
         </div>
-        <span class="row-duration-tag">${track.duration || '3:30'}</span>
+        <span class="row-duration-tag">${escapeHtml(track.duration || '3:30')}</span>
         ${showActions ? `
           <div class="row-actions-group">
-            <button class="row-btn-action row-btn-like ${liked ? 'liked' : ''}" data-track-id="${track.id}" title="Like">
+            <button class="row-btn-action row-btn-like ${liked ? 'liked' : ''}" data-track-id="${safeId}" title="Like">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${liked ? 'var(--zm-accent)' : 'none'}" stroke="${liked ? 'var(--zm-accent)' : 'currentColor'}" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
             </button>
             ${playlistId ? `
@@ -2352,7 +2540,7 @@
         out += `
           <div class="queue-item-card current-playing" data-index="${state.queueIndex}">
             <span class="eq-bars ${state.isPlaying ? '' : 'paused'}"><i></i><i></i><i></i></span>
-            <img class="queue-art-thumb" src="${cur.thumbnail}" alt="${escapeHtml(cur.title)}" data-track-id="${cur.id}" />
+            <img class="queue-art-thumb" src="${sanitizeImageUrl(cur.thumbnail, './icon.svg')}" alt="${escapeHtml(cur.title)}" data-track-id="${escapeHtml(cur.id)}" />
             <div class="queue-info-text">
               <div class="queue-song-name">${escapeHtml(cur.title)}</div>
               <div class="queue-song-artist">${escapeHtml(cur.artist)}</div>
@@ -2370,7 +2558,7 @@
         out += upcomingItems.map(({ track, i }) => `
           <div class="queue-item-card" data-index="${i}">
             ${allowDrag ? `<span class="queue-drag-handle" title="Drag to reorder">⠿</span>` : ''}
-            <img class="queue-art-thumb" src="${track.thumbnail}" alt="${escapeHtml(track.title)}" data-track-id="${track.id}" />
+            <img class="queue-art-thumb" src="${sanitizeImageUrl(track.thumbnail, './icon.svg')}" alt="${escapeHtml(track.title)}" data-track-id="${escapeHtml(track.id)}" />
             <div class="queue-info-text">
               <div class="queue-song-name">${escapeHtml(track.title)}</div>
               <div class="queue-song-artist">${escapeHtml(track.artist)}</div>
@@ -2598,13 +2786,14 @@
       if (showTopResult && tracks.length >= 2) {
         const top = tracks[0];
         const quickList = tracks.slice(1, 5);
+        const safeTopBg = escapeHtml(safeCssBgUrl(top.thumbnail));
         topWrap.style.display = 'grid';
         topWrap.innerHTML = `
           <div class="top-result-card clickable" id="top-result-hero">
-            <div class="billboard-ambient-bg" style="background-image: url('${top.thumbnail}'); opacity: 0.35;"></div>
+            <div class="billboard-ambient-bg" style="background-image: ${safeTopBg}; opacity: 0.35;"></div>
             <div style="position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px;">
               <span class="editorial-eyebrow" style="margin: 0;">TOP RESULT</span>
-              <img class="top-result-art" src="${top.thumbnail}" alt="${escapeHtml(top.title)}" data-track-id="${top.id}">
+              <img class="top-result-art" src="${sanitizeImageUrl(top.thumbnail, './icon.svg')}" alt="${escapeHtml(top.title)}" data-track-id="${escapeHtml(top.id)}">
               <div>
                 <h3 class="top-result-title">${escapeHtml(top.title)}</h3>
                 <div class="top-result-artist">${escapeHtml(top.artist)}</div>
@@ -2973,7 +3162,9 @@
     // Clear History Button
     document.getElementById('btn-clear-history')?.addEventListener('click', () => {
       state.history = [];
+      state.fullCloudHistory = [];
       localStorage.removeItem('zm_history');
+      localStorage.removeItem('zm_full_cloud_history');
       renderRecentlyPlayed();
       renderBentoHome();
       showToast('Cleared listening history');
@@ -3105,9 +3296,12 @@
         return;
       }
       const plName = `Queue · ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+      const plId = 'pl_' + Date.now();
       const newPl = {
-        id: 'pl_' + Date.now(),
+        id: plId,
         name: plName,
+        source: 'mine',
+        url: `playlist:${plId}`,
         tracks: [...state.queue],
         createdAt: Date.now()
       };
@@ -3196,14 +3390,137 @@
     }, 2400);
   }
 
+  const DEFAULT_AVATAR_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
+
   function escapeHtml(str) {
-    if (!str) return '';
-    return str
+    return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
+  }
+
+  function sanitizeImageSrc(url, fallback = '') {
+    const raw = String(url ?? '').trim();
+    if (!raw) return fallback;
+    if (/^(https?:\/\/|\/|\.\/|\.\.\/|data:image\/)/i.test(raw)) {
+      return raw;
+    }
+    return fallback;
+  }
+
+  function sanitizeImageUrl(url, fallback = '') {
+    const valid = sanitizeImageSrc(url, '');
+    if (valid) return escapeHtml(valid);
+    return fallback ? escapeHtml(fallback) : '';
+  }
+
+  function safeCssBgUrl(url) {
+    const valid = sanitizeImageSrc(url, '');
+    if (!valid) return 'none';
+    const cssEscaped = valid
+      .replace(/\\/g, '%5C')
+      .replace(/"/g, '%22')
+      .replace(/'/g, '%27')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29')
+      .replace(/[\r\n]/g, '');
+    return `url("${cssEscaped}")`;
+  }
+
+  function cssEscape(val) {
+    const s = String(val ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(s);
+    }
+    return s.replace(/["\\#.:;,!?+*~'^$[\]()=>|/@\s]/g, '\\$&');
+  }
+
+  function maskEmail(email) {
+    const raw = String(email ?? '').trim();
+    const at = raw.indexOf('@');
+    if (at <= 0) return raw ? '***' : 'Private';
+    const local = raw.slice(0, at);
+    const domain = raw.slice(at + 1);
+    const prefix = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+    return `${prefix}***@${domain}`;
+  }
+
+  function cleanCloudKey(key) {
+    return String(key ?? '')
+      .replace(/^spotify:playlist:/i, '')
+      .replace(/^spotify:track:/i, '')
+      .replace(/^spotify:/i, '')
+      .replace(/^playlist:/i, '')
+      .replace(/^sp:/i, '')
+      .replace(/^ytm:/i, '')
+      .replace(/^yt:/i, '')
+      .replace(/^local:/i, '')
+      .trim();
+  }
+
+  function extractTrackTombstoneKeys(track) {
+    if (!track) return [];
+    const keys = new Set();
+    const id = String(track.id ?? '').trim();
+    if (id) {
+      keys.add(id);
+      const cid = cleanCloudKey(id);
+      if (cid) keys.add(cid);
+    }
+    const ytId = getKnownYouTubeId(track);
+    if (ytId) {
+      keys.add(ytId);
+      const cyt = cleanCloudKey(ytId);
+      if (cyt) keys.add(cyt);
+    }
+    const title = String(track.title ?? '').trim().toLowerCase();
+    const artist = String(track.artist ?? '').trim().toLowerCase();
+    if (title) {
+      keys.add(`${title}|${artist}`);
+    }
+    return Array.from(keys);
+  }
+
+  function isTrackDeletedInCloud(track, deletedSet) {
+    if (!track || !deletedSet || deletedSet.size === 0) return false;
+    return extractTrackTombstoneKeys(track).some(k => deletedSet.has(k));
+  }
+
+  function extractPlaylistTombstoneKeys(id, url = '') {
+    const keys = new Set();
+    const rawId = String(id ?? '').trim();
+    if (rawId) {
+      keys.add(rawId);
+      const cid = cleanCloudKey(rawId);
+      if (cid) keys.add(cid);
+    }
+    const rawUrl = String(url ?? '').trim();
+    if (rawUrl) {
+      keys.add(rawUrl);
+      const noParams = rawUrl.split('?')[0];
+      if (noParams) keys.add(noParams);
+      const curl = cleanCloudKey(rawUrl);
+      if (curl) keys.add(curl);
+      const cno = cleanCloudKey(noParams);
+      if (cno) keys.add(cno);
+      const spMatch = rawUrl.match(/\/playlist\/([A-Za-z0-9]+)/);
+      if (spMatch && spMatch[1]) {
+        keys.add(spMatch[1]);
+        keys.add(`sp:${spMatch[1]}`);
+      }
+      const listMatch = rawUrl.match(/[?&]list=([A-Za-z0-9_-]+)/);
+      if (listMatch && listMatch[1]) {
+        keys.add(listMatch[1]);
+      }
+    }
+    return Array.from(keys);
+  }
+
+  function isPlaylistDeletedInCloud(id, url, deletedSet) {
+    if (!deletedSet || deletedSet.size === 0) return false;
+    return extractPlaylistTombstoneKeys(id, url).some(k => deletedSet.has(k));
   }
 
   // ── Bootstrap Initial Data & Feeds ──
@@ -3390,40 +3707,103 @@
     };
   }
 
-  // Build complete backup snapshot matching Android CloudBackup
+  // Build complete backup snapshot matching Android CloudBackup without clobbering Android state
   function buildCloudBackupSnapshot() {
+    const prev = (state.lastRemoteCloudBackup && typeof state.lastRemoteCloudBackup === 'object')
+      ? state.lastRemoteCloudBackup
+      : {};
+    const deletedLikesSet = new Set((state.deletedLikes || []).filter(Boolean));
+    const deletedPlaylistsSet = new Set((state.deletedPlaylists || []).filter(Boolean));
+
+    // Merge fullCloudHistory (preserving >50 items from Android) with local UI state.history & playCounts
+    const mergedHistoryMap = new Map();
+    const putRecord = (rec) => {
+      if (!rec || !rec.track || !rec.track.id) return;
+      const key = String(rec.track.id);
+      const existing = mergedHistoryMap.get(key);
+      if (!existing) {
+        mergedHistoryMap.set(key, {
+          track: rec.track,
+          lastPlayedAt: Number(rec.lastPlayedAt) || Date.now(),
+          plays: Math.max(1, Number(rec.plays) || 1),
+          seed: Boolean(rec.seed)
+        });
+      } else {
+        existing.lastPlayedAt = Math.max(existing.lastPlayedAt, Number(rec.lastPlayedAt) || 0);
+        existing.plays = Math.max(existing.plays, Number(rec.plays) || 1);
+        existing.seed = existing.seed && Boolean(rec.seed);
+      }
+    };
+
+    if (Array.isArray(prev.history)) {
+      prev.history.forEach(putRecord);
+    }
+    if (Array.isArray(state.fullCloudHistory)) {
+      state.fullCloudHistory.forEach(putRecord);
+    }
+    state.history.forEach(t => {
+      const at = toAndroidTrack(t);
+      if (at) {
+        putRecord({
+          track: at,
+          lastPlayedAt: Number(t.playedAt) || Date.now(),
+          plays: Math.max(1, Number(state.playCounts[t.id]) || 1),
+          seed: false
+        });
+      }
+    });
+
+    const fullHistoryList = Array.from(mergedHistoryMap.values())
+      .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
+
     return {
       savedAt: Date.now(),
-      liked: state.likedTracks.map(toAndroidTrack).filter(Boolean),
-      playlists: state.playlists.map(p => ({
-        id: p.id,
-        name: p.name,
-        source: 'mine',
-        url: p.url || `playlist:${p.id}`,
-        imageUrl: p.imageUrl || (p.tracks[0]?.thumbnail || null),
-        tracks: (p.tracks || []).map(toAndroidTrack).filter(Boolean),
-        addedAt: p.createdAt || Date.now()
-      })),
-      history: state.history.slice(0, 50).map(t => ({
-        track: toAndroidTrack(t),
-        lastPlayedAt: t.playedAt || Date.now(),
-        plays: state.playCounts[t.id] || 1,
-        seed: false
-      })).filter(h => h.track),
-      mix: null,
-      spotifyMatches: { ...spotifyMatches },
-      autoplay: true,
-      offlineBackup: false,
-      offlineBackupSize: 500,
-      offlineBackupWifiOnly: true,
-      taste: null
+      liked: state.likedTracks
+        .filter(t => !isTrackDeletedInCloud(t, deletedLikesSet))
+        .map(toAndroidTrack)
+        .filter(Boolean),
+      playlists: state.playlists
+        .filter(p => p && !isPlaylistDeletedInCloud(p.id, p.url || '', deletedPlaylistsSet))
+        .map(p => ({
+          id: String(p.id),
+          name: p.name || 'Playlist',
+          source: p.source || 'mine',
+          url: typeof p.url === 'string' ? p.url : `playlist:${p.id}`,
+          imageUrl: p.imageUrl || (p.tracks && p.tracks[0] ? p.tracks[0].thumbnail : null) || null,
+          tracks: (p.tracks || []).map(toAndroidTrack).filter(Boolean),
+          addedAt: p.createdAt || Date.now()
+        })),
+      history: fullHistoryList,
+      mix: prev.mix !== undefined ? prev.mix : null,
+      spotifyMatches: { ...(prev.spotifyMatches || {}), ...spotifyMatches },
+      autoplay: typeof prev.autoplay === 'boolean' ? prev.autoplay : true,
+      offlineBackup: typeof prev.offlineBackup === 'boolean' ? prev.offlineBackup : false,
+      offlineBackupSize: typeof prev.offlineBackupSize === 'number' ? prev.offlineBackupSize : 500,
+      offlineBackupWifiOnly: typeof prev.offlineBackupWifiOnly === 'boolean' ? prev.offlineBackupWifiOnly : true,
+      taste: prev.taste !== undefined ? prev.taste : null,
+      deletedLikes: Array.from(deletedLikesSet),
+      deletedPlaylists: Array.from(deletedPlaylistsSet)
     };
   }
 
   // Merge remote backup (from Phone/Google Drive) into local web player state
   function mergeCloudBackup(remote) {
-    if (!remote) return false;
+    if (!remote || typeof remote !== 'object') return false;
     let modified = false;
+
+    // Persist remote envelope metadata so buildCloudBackupSnapshot never clobbers Android taste/mix/prefs
+    state.lastRemoteCloudBackup = remote;
+    try {
+      localStorage.setItem('zm_last_remote_backup', JSON.stringify({
+        savedAt: remote.savedAt || Date.now(),
+        mix: remote.mix !== undefined ? remote.mix : null,
+        autoplay: typeof remote.autoplay === 'boolean' ? remote.autoplay : true,
+        offlineBackup: typeof remote.offlineBackup === 'boolean' ? remote.offlineBackup : false,
+        offlineBackupSize: typeof remote.offlineBackupSize === 'number' ? remote.offlineBackupSize : 500,
+        offlineBackupWifiOnly: typeof remote.offlineBackupWifiOnly === 'boolean' ? remote.offlineBackupWifiOnly : true,
+        taste: remote.taste !== undefined ? remote.taste : null
+      }));
+    } catch (_) {}
 
     // 0. Spotify matches merge
     if (remote.spotifyMatches && typeof remote.spotifyMatches === 'object') {
@@ -3437,13 +3817,58 @@
       if (matchesChanged) saveSpotifyMatches();
     }
 
-    // 1. Liked songs merge
+    // 1. Honor deletedLikes & deletedPlaylists tombstones before merging items
+    const deletedLikesSet = new Set((state.deletedLikes || []).filter(Boolean));
+    if (Array.isArray(remote.deletedLikes)) {
+      let delLikesAdded = false;
+      remote.deletedLikes.forEach(k => {
+        const clean = String(k ?? '').trim();
+        if (clean && !deletedLikesSet.has(clean)) {
+          deletedLikesSet.add(clean);
+          delLikesAdded = true;
+        }
+      });
+      if (delLikesAdded) {
+        state.deletedLikes = Array.from(deletedLikesSet);
+        localStorage.setItem('zm_deleted_likes', JSON.stringify(state.deletedLikes));
+      }
+    }
+    const beforeLikedLen = state.likedTracks.length;
+    state.likedTracks = state.likedTracks.filter(t => !isTrackDeletedInCloud(t, deletedLikesSet));
+    if (state.likedTracks.length !== beforeLikedLen) {
+      localStorage.setItem('zm_liked', JSON.stringify(state.likedTracks));
+      modified = true;
+    }
+
+    const deletedPlaylistsSet = new Set((state.deletedPlaylists || []).filter(Boolean));
+    if (Array.isArray(remote.deletedPlaylists)) {
+      let delPlsAdded = false;
+      remote.deletedPlaylists.forEach(k => {
+        const clean = String(k ?? '').trim();
+        if (clean && !deletedPlaylistsSet.has(clean)) {
+          deletedPlaylistsSet.add(clean);
+          delPlsAdded = true;
+        }
+      });
+      if (delPlsAdded) {
+        state.deletedPlaylists = Array.from(deletedPlaylistsSet);
+        localStorage.setItem('zm_deleted_playlists', JSON.stringify(state.deletedPlaylists));
+      }
+    }
+    const beforePlLen = state.playlists.length;
+    state.playlists = state.playlists.filter(p => p && !isPlaylistDeletedInCloud(p.id, p.url || '', deletedPlaylistsSet));
+    if (state.playlists.length !== beforePlLen) {
+      localStorage.setItem('zm_playlists', JSON.stringify(state.playlists));
+      modified = true;
+    }
+
+    // 2. Liked songs merge (skipping tombstoned items)
     if (Array.isArray(remote.liked) && remote.liked.length > 0) {
       const existingLiked = new Set(state.likedTracks.map(t => t.id));
       const incoming = [];
       remote.liked.forEach(rt => {
         const t = fromAndroidTrack(rt);
-        if (t && !existingLiked.has(t.id)) {
+        if (t && !existingLiked.has(t.id) && !isTrackDeletedInCloud(t, deletedLikesSet)) {
           incoming.push(t);
           existingLiked.add(t.id);
         }
@@ -3455,16 +3880,34 @@
       }
     }
 
-    // 2. Playlists merge
+    // 3. Playlists merge (honoring tombstones & preserving Android playlist.source and empty/custom urls)
     if (Array.isArray(remote.playlists) && remote.playlists.length > 0) {
+      let playlistsChanged = false;
       remote.playlists.forEach(rp => {
         if (!rp) return;
-        const targetUrl = rp.url || `playlist:${rp.id}`;
-        const existing = state.playlists.find(p => (p.url && p.url === targetUrl) || p.id === rp.id);
+        const rpId = rp.id || ('pl_' + Date.now());
+        const rpUrl = typeof rp.url === 'string' ? rp.url : `playlist:${rpId}`;
+        if (isPlaylistDeletedInCloud(rpId, rpUrl, deletedPlaylistsSet)) return;
+
+        const existing = state.playlists.find(p =>
+          p.id === rpId || (rpUrl && p.url && p.url === rpUrl)
+        );
 
         if (existing) {
-          const existingIds = new Set(existing.tracks.map(t => t.id));
           let plChanged = false;
+          if (rp.source && (!existing.source || existing.source === 'mine')) {
+            existing.source = rp.source;
+            plChanged = true;
+          }
+          if (typeof rp.url === 'string' && existing.url === undefined) {
+            existing.url = rp.url;
+            plChanged = true;
+          }
+          if (rp.imageUrl && !existing.imageUrl) {
+            existing.imageUrl = rp.imageUrl;
+            plChanged = true;
+          }
+          const existingIds = new Set((existing.tracks || []).map(t => t.id));
           (rp.tracks || []).forEach(rt => {
             const t = fromAndroidTrack(rt);
             if (t && !existingIds.has(t.id)) {
@@ -3473,32 +3916,72 @@
               plChanged = true;
             }
           });
-          if (plChanged) modified = true;
+          if (plChanged) playlistsChanged = true;
         } else {
           state.playlists.push({
-            id: rp.id || 'pl_' + Date.now(),
+            id: rpId,
             name: rp.name || 'Playlist',
-            url: rp.url || `playlist:${rp.id}`,
+            source: rp.source || 'mine',
+            url: rpUrl,
             imageUrl: rp.imageUrl || null,
             tracks: (rp.tracks || []).map(fromAndroidTrack).filter(Boolean),
             createdAt: rp.addedAt || Date.now()
           });
-          modified = true;
+          playlistsChanged = true;
         }
       });
-      if (modified) {
+      if (playlistsChanged) {
         localStorage.setItem('zm_playlists', JSON.stringify(state.playlists));
+        modified = true;
       }
     }
 
-    // 3. Listening history & counts merge
+    // 4. Listening history & counts merge (preserving full >50 cloud history)
     if (Array.isArray(remote.history) && remote.history.length > 0) {
+      const fullMap = new Map();
+      const mergeRec = (rec) => {
+        if (!rec || !rec.track || !rec.track.id) return;
+        const id = String(rec.track.id);
+        const cur = fullMap.get(id);
+        const plays = Math.max(1, Number(rec.plays) || 1);
+        const lastPlayedAt = Number(rec.lastPlayedAt) || Date.now();
+        if (!cur) {
+          fullMap.set(id, { track: rec.track, lastPlayedAt, plays, seed: Boolean(rec.seed) });
+        } else {
+          cur.lastPlayedAt = Math.max(cur.lastPlayedAt, lastPlayedAt);
+          cur.plays = Math.max(cur.plays, plays);
+          cur.seed = cur.seed && Boolean(rec.seed);
+        }
+      };
+
+      (state.fullCloudHistory || []).forEach(mergeRec);
+      state.history.forEach(t => {
+        const at = toAndroidTrack(t);
+        if (at) {
+          mergeRec({
+            track: at,
+            lastPlayedAt: Number(t.playedAt) || Date.now(),
+            plays: Math.max(1, Number(state.playCounts[t.id]) || 1),
+            seed: false
+          });
+        }
+      });
+      remote.history.forEach(mergeRec);
+
+      state.fullCloudHistory = Array.from(fullMap.values())
+        .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
+      try { localStorage.setItem('zm_full_cloud_history', JSON.stringify(state.fullCloudHistory)); } catch (_) {}
+
       const histMap = new Map(state.history.map(t => [t.id, t]));
       let histChanged = false;
       remote.history.forEach(rec => {
         if (rec && rec.track && rec.track.id) {
-          const trackId = rec.track.id;
-          state.playCounts[trackId] = Math.max(state.playCounts[trackId] || 0, rec.plays || 1);
+          const trackId = String(rec.track.id);
+          const nextCount = Math.max(state.playCounts[trackId] || 0, rec.plays || 1);
+          if (nextCount !== state.playCounts[trackId]) {
+            state.playCounts[trackId] = nextCount;
+            histChanged = true;
+          }
           if (!histMap.has(trackId)) {
             const t = fromAndroidTrack(rec.track);
             if (t) {
@@ -3524,6 +4007,7 @@
       renderRecentlyPlayed();
       renderBentoHome();
       if (state.activePlaylistId === 'liked') openPlaylistView('liked');
+      else if (state.activePlaylistId) openPlaylistView(state.activePlaylistId);
       if (state.activeView === 'stats') renderStatsView();
       if (state.currentTrack) updatePlayerUI(state.currentTrack);
     }
@@ -3533,38 +4017,40 @@
   // Record user login to zero-music-db via DevZero backend
   function logUserLoginToDb(user, device = 'web') {
     if (!user || !user.email) return;
+    const historyTotal = Math.max(state.history.length, (state.fullCloudHistory || []).length);
     const statsObj = {
       likedCount: state.likedTracks.length,
       likedSongs: state.likedTracks.length,
       playlistsCount: state.playlists.length,
       playlists: state.playlists.length,
-      historyCount: state.history.length,
-      historyTracks: state.history.length
+      historyCount: historyTotal,
+      historyTracks: historyTotal
     };
+    const buildHeaders = () => {
+      const headers = { 'Content-Type': 'application/json' };
+      const token = getGoogleToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      return headers;
+    };
+    const payload = JSON.stringify({
+      email: user.email,
+      name: user.name || 'Anonymous User',
+      avatar: sanitizeImageSrc(user.avatar, ''),
+      device: device,
+      stats: statsObj
+    });
     fetch(_EP.AUTH_LOG, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: user.email,
-        name: user.name || 'Anonymous User',
-        avatar: user.avatar || '',
-        device: device,
-        stats: statsObj
-      })
-    }).then(r => r.json()).then(res => {
+      headers: buildHeaders(),
+      body: payload
+    }).then(r => r.json()).then(() => {
       // logged
-    }).catch(err => {
+    }).catch(() => {
       setTimeout(() => {
         fetch(_EP.AUTH_LOG, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: user.email,
-            name: user.name || 'Anonymous User',
-            avatar: user.avatar || '',
-            device: device,
-            stats: statsObj
-          })
+          headers: buildHeaders(),
+          body: payload
         }).catch(() => {});
       }, 3000);
     });
@@ -3582,10 +4068,12 @@
     }
 
     try {
-      const res = await fetch(`${_EP.AUTH_LOG}?users=true`);
+      const token = getGoogleToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${_EP.AUTH_LOG}?users=true`, { headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const users = data.users || [];
+      const users = Array.isArray(data.users) ? data.users : [];
 
       if (loadingEl) {
         loadingEl.style.display = 'block';
@@ -3593,20 +4081,23 @@
       }
 
       listEl.innerHTML = users.map(u => {
-        const avatarSrc = u.avatar || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
-        const lastActive = u.lastLogin ? new Date(u.lastLogin).toLocaleDateString() : 'Unknown';
+        const avatarSrc = sanitizeImageUrl(u.avatar, DEFAULT_AVATAR_SVG);
+        const rawDate = u.lastLogin ? new Date(u.lastLogin) : null;
+        const lastActive = (rawDate && !isNaN(rawDate.getTime())) ? rawDate.toLocaleDateString() : 'Unknown';
+        const fallbackName = u.email ? String(u.email).split('@')[0] : 'Listener';
+        const loginCount = Math.max(1, parseInt(u.loginCount, 10) || 1);
         return `
           <div class="sync-user-row">
             <div class="sync-user-left">
               <img src="${avatarSrc}" class="sync-user-avatar" alt="${escapeHtml(u.name || 'User')}" />
               <div class="sync-user-details">
-                <span class="sync-user-name">${escapeHtml(u.name || u.email.split('@')[0])}</span>
-                <span class="sync-user-email">${escapeHtml(u.email)}</span>
+                <span class="sync-user-name">${escapeHtml(u.name || fallbackName)}</span>
+                <span class="sync-user-email">${escapeHtml(maskEmail(u.email))}</span>
               </div>
             </div>
             <div class="sync-user-badge">
-              <div>${escapeHtml(u.device || 'web')} • ${u.loginCount || 1} logins</div>
-              <div style="font-size: 9px; opacity: 0.7;">Active ${lastActive}</div>
+              <div>${escapeHtml(u.device || 'web')} • ${escapeHtml(loginCount)} logins</div>
+              <div style="font-size: 9px; opacity: 0.7;">Active ${escapeHtml(lastActive)}</div>
             </div>
           </div>
         `;
@@ -3787,9 +4278,12 @@
       if (btnAuth) btnAuth.style.display = 'none';
       if (badgeProfile) badgeProfile.style.display = 'flex';
       if (avatarImg) {
-        avatarImg.src = user.avatar || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23aaa'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
+        avatarImg.src = sanitizeImageSrc(
+          user.avatar,
+          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23aaa'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E"
+        );
       }
-      if (nameEl) nameEl.textContent = user.name || user.email.split('@')[0];
+      if (nameEl) nameEl.textContent = user.name || String(user.email || '').split('@')[0];
     } else {
       if (btnAuth) btnAuth.style.display = 'flex';
       if (badgeProfile) badgeProfile.style.display = 'none';
@@ -3803,7 +4297,7 @@
     const btnSignOut = document.getElementById('btn-modal-sign-out');
 
     if (modalAvatar) {
-      modalAvatar.src = (user && user.avatar) ? user.avatar : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
+      modalAvatar.src = user ? sanitizeImageSrc(user.avatar, DEFAULT_AVATAR_SVG) : DEFAULT_AVATAR_SVG;
     }
     if (modalName) modalName.textContent = user ? (user.name || 'Google User') : 'Not Signed In';
     if (modalEmail) modalEmail.textContent = user ? user.email : 'Sign in with Google to enable cross-device sync';
@@ -3828,7 +4322,7 @@
     const statHistory = document.getElementById('sync-stat-history');
     if (statLiked) statLiked.textContent = state.likedTracks.length;
     if (statPlaylists) statPlaylists.textContent = state.playlists.length;
-    if (statHistory) statHistory.textContent = state.history.length;
+    if (statHistory) statHistory.textContent = Math.max(state.history.length, (state.fullCloudHistory || []).length);
 
     // Client ID input
     const inputClientId = document.getElementById('input-custom-client-id');
@@ -4032,8 +4526,13 @@
     if (user && user.email) {
       if (btn) btn.style.display = 'none';
       if (badge) badge.style.display = 'inline-flex';
-      if (avatar) avatar.src = user.avatar || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23aaa'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E";
-      if (name) name.textContent = user.name || user.email.split('@')[0];
+      if (avatar) {
+        avatar.src = sanitizeImageSrc(
+          user.avatar,
+          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23aaa'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E"
+        );
+      }
+      if (name) name.textContent = user.name || String(user.email || '').split('@')[0];
     } else {
       if (btn) btn.style.display = 'inline-flex';
       if (badge) badge.style.display = 'none';
@@ -4097,7 +4596,8 @@
     if (spotTrack && spotTrack.id === trackId) {
       applyToBtn(document.getElementById('btn-spotlight-like'));
     }
-    document.querySelectorAll(`.card-hover-like[data-track-id="${trackId}"], .row-btn-like[data-track-id="${trackId}"]`).forEach(btn => {
+    const selId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(trackId)) : cssEscape(trackId);
+    document.querySelectorAll(`.card-hover-like[data-track-id="${selId}"], .row-btn-like[data-track-id="${selId}"]`).forEach(btn => {
       applyToBtn(btn);
       btn.closest('.card-inline-actions')?.classList.toggle('has-liked', liked);
     });
@@ -4263,8 +4763,10 @@
   let lastAmbientUrl = '';
 
   function updateAmbientArtwork(url) {
-    if (!url) return;
-    const cssUrl = `url("${url}")`;
+    const safeSrc = sanitizeImageSrc(url);
+    if (!safeSrc) return;
+    const cssUrl = safeCssBgUrl(safeSrc);
+    if (cssUrl === 'none') return;
     document.documentElement.style.setProperty('--zm-cover-url', cssUrl);
     const lyrBg = document.getElementById('lyrics-ambient-bg');
     if (lyrBg) lyrBg.style.backgroundImage = cssUrl;
@@ -4273,8 +4775,8 @@
       if (el) el.style.backgroundImage = cssUrl;
     });
 
-    if (url !== lastAmbientUrl) {
-      lastAmbientUrl = url;
+    if (safeSrc !== lastAmbientUrl) {
+      lastAmbientUrl = safeSrc;
       const a = document.getElementById('stage-ambient-a');
       const b = document.getElementById('stage-ambient-b');
       if (a && b) {
@@ -4287,7 +4789,7 @@
       }
     }
 
-    if (state.accentMode === 'dynamic') sampleDynamicAccentFromCover(url);
+    if (state.accentMode === 'dynamic') sampleDynamicAccentFromCover(safeSrc);
   }
 
   function applyAppearance(accent, surface) {
@@ -4442,7 +4944,7 @@
       if (tiles.some(x => x.type === 'track' && x.track.id === t.id)) continue;
       tiles.push({
         type: 'track', track: t, title: t.title, sub: t.artist,
-        thumbHtml: `<img src="${t.thumbnail}" alt="${escapeHtml(t.title)}" loading="lazy" data-track-id="${t.id}">`,
+        thumbHtml: `<img src="${sanitizeImageUrl(t.thumbnail, './icon.svg')}" alt="${escapeHtml(t.title)}" loading="lazy" data-track-id="${escapeHtml(t.id)}">`,
         tracks: recentSource
       });
     }
@@ -4647,8 +5149,10 @@
 
   function copyTrackShareLink(track) {
     if (!track) return;
-    const ytId = getKnownYouTubeId(track) || track.id;
-    const url = `${location.origin}/zero-music/song?v=${encodeURIComponent(ytId)}&title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}&artwork=${encodeURIComponent(track.thumbnail || '')}`;
+    const ytId = getKnownYouTubeId(track);
+    const shareId = ytId || track.id;
+    const baseUrl = new URL('./song/', location.href).href.replace(/\/$/, '');
+    const url = `${baseUrl}?v=${encodeURIComponent(shareId)}&title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}&artwork=${encodeURIComponent(sanitizeImageSrc(track.thumbnail, ''))}`;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).then(() => showToast('Share link copied to clipboard!')).catch(() => showToast(url));
     } else {
@@ -5318,6 +5822,7 @@
 
   // ── 12. Playback Speed & Sleep Timer (with Exponential Fade-Out) ──
   let sleepIntervalId = null;
+  let sleepFadeStartVolume = null;
 
   function updateToolsBadge() {
     const badge = document.getElementById('tools-active-badge');
@@ -5355,6 +5860,8 @@
 
   function setSleepTimer(mode, silent = false) {
     if (sleepIntervalId) { clearInterval(sleepIntervalId); sleepIntervalId = null; }
+    const wasFading = sleepFadeStartVolume !== null;
+    sleepFadeStartVolume = null;
     state.sleepTimerMode = String(mode);
     state.sleepEndsAt = 0;
 
@@ -5363,7 +5870,18 @@
       p.classList.toggle('active', p.dataset.sleep === state.sleepTimerMode);
     });
 
+    const restoreVolumeIfNeeded = () => {
+      if (!state.isMuted && ytReady && ytPlayer && ytPlayer.setVolume) {
+        try { ytPlayer.setVolume(state.volume); } catch (_) {}
+      }
+    };
+
+    if (wasFading) {
+      restoreVolumeIfNeeded();
+    }
+
     if (state.sleepTimerMode === '0') {
+      restoreVolumeIfNeeded();
       if (statusEl) statusEl.textContent = 'Off';
       updateToolsBadge();
       if (!silent) showToast('Sleep timer cancelled');
@@ -5378,31 +5896,41 @@
     }
 
     const mins = parseInt(state.sleepTimerMode, 10);
-    if (!mins || mins <= 0) return;
+    if (!mins || mins <= 0) {
+      restoreVolumeIfNeeded();
+      if (statusEl) statusEl.textContent = 'Off';
+      updateToolsBadge();
+      return;
+    }
     state.sleepEndsAt = Date.now() + mins * 60 * 1000;
-    const baseVol = state.volume;
 
     const tick = () => {
       const remMs = state.sleepEndsAt - Date.now();
       if (remMs <= 0) {
         clearInterval(sleepIntervalId);
         sleepIntervalId = null;
+        sleepFadeStartVolume = null;
         state.sleepTimerMode = '0';
         state.sleepEndsAt = 0;
         if (ytReady && ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
           try {
             ytPlayer.pauseVideo();
-            ytPlayer.setVolume(baseVol);
+            if (!state.isMuted && ytPlayer.setVolume) {
+              ytPlayer.setVolume(state.volume);
+            }
           } catch (_) {}
         }
         setSleepTimer('0', true);
         showToast('Sleep timer finished — playback paused');
         return;
       }
-      // Smooth 8-second fade-out before pausing
+      // Smooth 8-second fade-out before pausing, reading live state.volume when fade begins
       if (remMs <= 8000 && ytReady && ytPlayer && !state.isMuted) {
+        if (sleepFadeStartVolume === null) {
+          sleepFadeStartVolume = state.volume;
+        }
         const ratio = Math.pow(remMs / 8000, 1.6);
-        try { ytPlayer.setVolume(Math.round(baseVol * ratio)); } catch (_) {}
+        try { ytPlayer.setVolume(Math.round(sleepFadeStartVolume * ratio)); } catch (_) {}
       }
       const remSec = Math.ceil(remMs / 1000);
       const m = Math.floor(remSec / 60);
@@ -5450,13 +5978,14 @@
   let pipWindow = null;
 
   function syncMiniPlayerUI() {
-    const t = state.currentTrack || { title: 'ZeroMusic', artist: 'Select a track', thumbnail: '/zero-music/icon.svg' };
+    const t = state.currentTrack || { title: 'ZeroMusic', artist: 'Select a track', thumbnail: './icon.svg' };
+    const safeThumb = sanitizeImageSrc(t.thumbnail, './icon.svg');
     // Update fallback mini-player
     const mArt = document.getElementById('mini-art');
     const mTitle = document.getElementById('mini-title');
     const mArtist = document.getElementById('mini-artist');
     const mPlay = document.getElementById('mini-play-pause');
-    if (mArt) mArt.src = t.thumbnail;
+    if (mArt) mArt.src = safeThumb;
     if (mTitle) mTitle.textContent = t.title;
     if (mArtist) mArtist.textContent = t.artist;
     if (mPlay) mPlay.textContent = state.isPlaying ? '⏸' : '▶';
@@ -5468,7 +5997,7 @@
       const pTitle = d.getElementById('pip-title');
       const pArtist = d.getElementById('pip-artist');
       const pPlay = d.getElementById('pip-play');
-      if (pArt) pArt.src = t.thumbnail;
+      if (pArt) pArt.src = safeThumb;
       if (pTitle) pTitle.textContent = t.title;
       if (pArtist) pArtist.textContent = t.artist;
       if (pPlay) pPlay.textContent = state.isPlaying ? '⏸' : '▶';
@@ -5518,7 +6047,7 @@
         </style>`;
         pipWindow.document.body.innerHTML = `
           <div class="row">
-            <img id="pip-art" src="/zero-music/icon.svg" alt="">
+            <img id="pip-art" src="${escapeHtml(new URL('./icon.svg', location.href).href)}" alt="">
             <div class="meta">
               <div id="pip-title">ZeroMusic</div>
               <div id="pip-artist">Ready</div>
@@ -5614,11 +6143,11 @@
         tracksBox.innerHTML = stats.topTracks.map((item, i) => `
           <div class="stats-rank-row clickable" data-stat-track-idx="${i}">
             <span class="stats-rank-num">#${i + 1}</span>
-            <img class="stats-rank-thumb" src="${item.track.thumbnail}" alt="" loading="lazy">
+            <img class="stats-rank-thumb" src="${sanitizeImageUrl(item.track.thumbnail, './icon.svg')}" alt="" loading="lazy">
             <div class="stats-rank-body">
               <div class="stats-rank-top">
                 <span class="stats-rank-name">${escapeHtml(item.track.title)}</span>
-                <span class="stats-rank-count">${item.count} plays</span>
+                <span class="stats-rank-count">${escapeHtml(item.count)} plays</span>
               </div>
               <div class="stats-bar-track"><div class="stats-bar-fill" style="width: ${Math.round((item.count / maxC) * 100)}%;"></div></div>
             </div>
@@ -5646,7 +6175,7 @@
             <div class="stats-rank-body">
               <div class="stats-rank-top">
                 <span class="stats-rank-name">${escapeHtml(item.artist)}</span>
-                <span class="stats-rank-count">${item.count} plays</span>
+                <span class="stats-rank-count">${escapeHtml(item.count)} plays</span>
               </div>
               <div class="stats-bar-track"><div class="stats-bar-fill" style="width: ${Math.round((item.count / maxA) * 100)}%;"></div></div>
             </div>
@@ -5765,18 +6294,61 @@
   // ── 15. Shared Song URL Deep-Link (?v=...) + Mobile Showcase Tabs + Escape Stack ──
   let pendingDeepLinkTrack = null;
 
+  function extractPathTrackId(pathname) {
+    const parts = String(pathname || '').split('/').filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      if ((parts[i] === 'm' || parts[i] === 'track' || parts[i] === 'song') && parts[i + 1] && parts[i + 1] !== 'index.html') {
+        try {
+          return decodeURIComponent(parts[i + 1]);
+        } catch (_) {
+          return parts[i + 1];
+        }
+      }
+    }
+    return '';
+  }
+
   function initSharedUrlDeepLink() {
     try {
       const params = new URLSearchParams(location.search);
-      const vid = params.get('v') || params.get('id');
+      const spParam = (params.get('sp') || '').replace(/^sp:/, '').trim();
+      let vid = params.get('v') || params.get('id') || (spParam ? `sp:${spParam}` : '') || extractPathTrackId(location.pathname);
       if (!vid) return;
+      vid = String(vid).trim();
+      const rawArtwork = (params.get('artwork') || '').trim();
+      const safeArtwork = /^https?:\/\//i.test(rawArtwork) ? rawArtwork : '';
+      const rawTitle = params.get('title') || '';
+      const rawArtist = params.get('artist') || '';
       pendingDeepLinkTrack = {
         id: vid,
-        title: params.get('title') || 'Shared Track',
-        artist: params.get('artist') || 'ZeroMusic',
+        title: rawTitle || 'Shared Track',
+        artist: rawArtist || 'ZeroMusic',
         duration: '3:30',
-        thumbnail: params.get('artwork') || (isSpotifyTrackId(vid) ? '/zero-music/icon.png' : `${_EP.YTIMG}${vid}/hqdefault.jpg`)
+        thumbnail: safeArtwork || (isSpotifyTrackId(vid) ? './icon.png' : `${_EP.YTIMG}${encodeURIComponent(vid)}/hqdefault.jpg`)
       };
+
+      // Hydrate missing Spotify metadata via public Spotify oEmbed
+      if (isSpotifyTrackId(vid) && (!rawTitle || !safeArtwork)) {
+        const spKey = getSpotifyKey(vid);
+        if (spKey) {
+          fetch(`https://open.spotify.com/oembed?url=https://open.spotify.com/track/${encodeURIComponent(spKey)}`)
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+              if (!data) return;
+              const target = pendingDeepLinkTrack || (state.currentTrack && state.currentTrack.id === vid ? state.currentTrack : null);
+              if (!target) return;
+              if (!rawTitle && data.title) target.title = data.title;
+              if (!safeArtwork && data.thumbnail_url && /^https?:\/\//i.test(data.thumbnail_url)) {
+                target.thumbnail = data.thumbnail_url;
+              }
+              if (state.currentTrack && state.currentTrack.id === vid) {
+                updatePlayerUI(state.currentTrack);
+                updateArtworkInUI(vid, state.currentTrack.thumbnail);
+              }
+            })
+            .catch(() => {});
+        }
+      }
     } catch (_) {}
   }
 
@@ -5828,9 +6400,9 @@
         body.classList.add('swapping');
         setTimeout(() => {
           body.innerHTML = `
-            <div class="showcase-pill-tag">${info.tag}</div>
-            <h4 class="showcase-card-title">${info.title}</h4>
-            <p class="showcase-card-desc">${info.desc}</p>
+            <div class="showcase-pill-tag">${escapeHtml(info.tag)}</div>
+            <h4 class="showcase-card-title">${escapeHtml(info.title)}</h4>
+            <p class="showcase-card-desc">${escapeHtml(info.desc)}</p>
           `;
           body.classList.remove('swapping');
         }, 140);
